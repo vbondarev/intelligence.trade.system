@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { positionFixture, timelineEvaluationItem, timelinePageFixture, timelineRecommendationItem } from '../src/test/positionFixtures';
 import { LONG_DISPLAY_NAME, MAIN_ID, mockBusinessData, mockOverviewDesign, mockPositionPage, position } from './uiMock';
 import { identityBaseUrl, loginThroughLanding, submitIdentityLogin } from './support';
+import { observeWebkitLogin } from './webkitLoginDiagnostic';
 
 const viewports = [
   { name: 'mobile', width: 390, height: 844 },
@@ -604,12 +605,17 @@ for (const viewport of viewports) {
 }
 
 for (const viewport of viewports) {
-  test(`карточка позиции в обзоре доступна на ${viewport.name} ${viewport.width}x${viewport.height}`, async ({ page }) => {
+  test(`карточка позиции в обзоре доступна на ${viewport.name} ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await mockBusinessData(page);
     const timelineRequests = await mockPositionPage(page);
 
-    await loginThroughLanding(page);
+    const diagnosticFile = process.env.WEBKIT_LOGIN_DIAG_FILE;
+    if (viewport.name === 'desktop' && testInfo.project.name === 'mobile-webkit' && diagnosticFile) {
+      await observeWebkitLogin(page, diagnosticFile, () => loginThroughLanding(page));
+    } else {
+      await loginThroughLanding(page);
+    }
     await page.goto(`/app?account=${MAIN_ID}&side=long`);
     await page.getByRole('link', { name: /^BTCUSDT/ }).click();
     await expect(page).toHaveURL(new RegExp(`/app\\?account=${MAIN_ID}&side=long$`));

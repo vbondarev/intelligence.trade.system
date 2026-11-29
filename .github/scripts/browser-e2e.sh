@@ -9,6 +9,7 @@ overlay_file=backend/compose.browser-e2e-webkit.yaml
 primary=(docker compose -p backend -f "$repo_dir/$base_file" --profile ci)
 webkit=(docker compose -p "$project" -f "$repo_dir/$base_file" -f "$repo_dir/$overlay_file" --profile ci)
 results="$(mktemp -d)"
+diagnostic_started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 owns_stack=0
 chromium_pid=
 webkit_pid=
@@ -28,6 +29,21 @@ cleanup() {
     if [[ -n "$pid" ]]; then wait "$pid" || true; fi
   done
   if (( owns_stack )); then
+    echo "::group::WebKit browser login (sanitized JSONL)"
+    if [[ -f "$results/webkit-login.jsonl" ]]; then
+      cat "$results/webkit-login.jsonl"
+    else
+      echo "WebKit login observations unavailable."
+    fi
+    echo "::endgroup::"
+    echo "::group::WebKit Compose HTTP (sanitized JSONL)"
+    for service in identity bff frontend; do
+      if ! timeout 20s "${webkit[@]}" logs --timestamps --no-color --no-log-prefix --since "$diagnostic_started_at" "$service" 2>/dev/null |
+        python3 "$repo_dir/.github/scripts/filter-webkit-login-diagnostic.py" "$service"; then
+        echo "WebKit HTTP observations unavailable for $service."
+      fi
+    done
+    echo "::endgroup::"
     stamp "$project cleanup start"
     if ! "${webkit[@]}" down -v; then
       echo "::error::$project cleanup failed"
@@ -129,7 +145,7 @@ run_browser chromium WEB_BASE_URL=http://localhost:8082 IDENTITY_BASE_URL=http:/
   REALTIME_E2E_COMPOSE_OVERRIDE_FILE=
 chromium_pid=$!
 
-run_browser mobile-webkit WEB_BASE_URL=http://localhost:18092 IDENTITY_BASE_URL=http://localhost:18091 \
+run_browser mobile-webkit WEBKIT_LOGIN_DIAG_FILE="$results/webkit-login.jsonl" WEB_BASE_URL=http://localhost:18092 IDENTITY_BASE_URL=http://localhost:18091 \
   REALTIME_E2E_COMPOSE_PROJECT="$project" REALTIME_E2E_COMPOSE_FILE="$base_file" \
   REALTIME_E2E_COMPOSE_OVERRIDE_FILE="$overlay_file"
 webkit_pid=$!
