@@ -97,12 +97,166 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(13, 17, 24)');
   await expect(card).toHaveCSS('background-color', 'rgb(20, 28, 40)');
   await expect(card).toHaveCSS('border-top-color', 'rgb(41, 53, 71)');
-  await expect(page.getByText('REST-снимок актуален', { exact: true })).toBeInViewport();
+  await expect(page.getByText('Данные актуальны', { exact: true })).toBeInViewport();
   await expect(card).toBeInViewport({ ratio: 1 });
   const path = testInfo.outputPath('overview-xrpusdt-1707x842.png');
   await page.mouse.move(0, 0);
   await page.screenshot({ path, animations: 'disabled', scale: 'css' });
   await testInfo.attach('Обзор XRPUSDT 1707×842', { path, contentType: 'image/png' });
+});
+
+for (const scenario of [
+  { status: 'current', label: 'Данные актуальны', detail: /^Актуально · сверка:/ },
+  { status: 'limited', label: 'Есть ограничения', detail: /^Частично · расчёт:/ },
+  { status: 'offline', label: 'Нет связи', detail: /^Показаны последние сохранённые данные\.$/ },
+] as const) {
+  test(`статус «${scenario.label}» и панель данных помещаются рядом с отдельной паузой`, async ({ page, isMobile }, testInfo) => {
+    const width = isMobile ? 390 : 1707;
+    await page.setViewportSize({ width, height: isMobile ? 844 : 842 });
+    await mockOverviewDesign(page, scenario.status);
+    await loginThroughLanding(page);
+    await expect(page.getByRole('link', { name: /^XRPUSDT/ })).toBeVisible();
+
+    const disclosure = page.locator('.overview-account');
+    const status = disclosure.locator('summary');
+    const pause = page.getByRole('button', { name: 'Приостановить автообновление' });
+    const heading = disclosure.getByRole('heading', { name: 'Состояние данных' });
+    await expect(status).toHaveText(scenario.label);
+    await expect(heading).toBeHidden();
+    const statusBox = (await status.boundingBox())!;
+    const pauseBox = (await pause.boundingBox())!;
+    expect(pauseBox.x).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
+    expect(Math.abs(statusBox.y + statusBox.height / 2 - pauseBox.y - pauseBox.height / 2)).toBeLessThan(2);
+    await expectNoHorizontalScroll(page);
+
+    const closed = testInfo.outputPath(`${scenario.status}-closed-${width}.png`);
+    await page.screenshot({ path: closed, animations: 'disabled', scale: 'css' });
+    await testInfo.attach('Статус без подробностей', { path: closed, contentType: 'image/png' });
+
+    if (isMobile) {
+      await status.tap();
+    } else {
+      await status.press('Enter');
+      await expect(status).toBeFocused();
+      await expect(status).toHaveCSS('outline-style', 'solid');
+    }
+    await expect(heading).toBeVisible();
+    const panel = disclosure.locator('.account-panel');
+    await expect(panel.getByText(scenario.detail)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
+    await expectNoHorizontalScroll(page);
+    const bounds = (await panel.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 0.5);
+
+    const open = testInfo.outputPath(`${scenario.status}-open-${width}.png`);
+    await page.screenshot({ path: open, animations: 'disabled', scale: 'css' });
+    await testInfo.attach('Раскрытое состояние данных', { path: open, contentType: 'image/png' });
+
+    await pause.click();
+    const resume = page.getByRole('button', { name: 'Возобновить автообновление' });
+    await expect(resume).toBeVisible();
+    await expect(heading).toBeVisible();
+    await expect(status).toHaveText(scenario.label);
+    await expectNoHorizontalScroll(page);
+    if (isMobile) {
+      await status.tap();
+    } else {
+      await status.press('Space');
+    }
+    await expect(heading).toBeHidden();
+    await resume.click();
+    await expect(pause).toBeVisible();
+    await expect(heading).toBeHidden();
+
+    if (isMobile) {
+      await status.tap();
+      await expect(heading).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 844 });
+      const narrowPanel = (await panel.boundingBox())!;
+      expect(narrowPanel.x).toBeGreaterThanOrEqual(0);
+      expect(narrowPanel.x + narrowPanel.width).toBeLessThanOrEqual(320.5);
+      await expectNoHorizontalScroll(page);
+    } else {
+      await status.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(panel).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(panel.getByRole('button', { name: 'Синхронизировать' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(pause).toBeFocused();
+      await expect(heading).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(heading).toBeHidden();
+    }
+  });
+}
+
+test.describe('подробности статуса на низком экране', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test('при потере связи панель помещается в окне и прокручивается до синхронизации', async ({ page, isMobile }) => {
+    await mockOverviewDesign(page, 'offline');
+    const account = {
+      id: MAIN_ID,
+      displayName: 'BYBIT / USDT',
+      exchange: 'bybit',
+      connectionStatus: 'unavailable',
+      capabilities: ['readBalance', 'readPositions'],
+      lastSyncedAt: '2026-10-06T10:00:00Z',
+      realtimeObservation: {
+        status: 'degraded',
+        lastConnectedAt: '2026-10-06T09:00:00Z',
+        lastHeartbeatAt: '2026-10-06T09:59:00Z',
+        reasonCode: 'private_websocket_heartbeat_timeout',
+      },
+    };
+    await page.route('**/bff/me/exchange-accounts', (route) => route.fulfill({ json: { items: [account] } }));
+    await page.route(`**/bff/me/exchange-accounts/${MAIN_ID}/sync`, (route) => route.fulfill({ json: account }));
+    await loginThroughLanding(page);
+    await expect(page.getByRole('link', { name: /^XRPUSDT/ })).toBeVisible();
+
+    const status = page.locator('.overview-account > summary');
+    await expect(status).toHaveText('Нет связи');
+    if (isMobile) {
+      await status.tap();
+    } else {
+      await status.press('Enter');
+    }
+    const panel = page.locator('.overview-account .account-panel');
+    await expect(panel.getByRole('heading', { name: 'Состояние данных' })).toBeVisible();
+    const panelFits = async () => {
+      const bounds = (await panel.boundingBox())!;
+      return bounds.y >= -0.5 && bounds.y + bounds.height <= 568.5;
+    };
+    await expect.poll(panelFits).toBe(true);
+    const liveStatusBounds = (await status.boundingBox())!;
+
+    const pause = page.getByRole('button', { name: 'Приостановить автообновление' });
+    await pause.click();
+    const resume = page.getByRole('button', { name: 'Возобновить автообновление' });
+    await expect(resume).toBeInViewport({ ratio: 1 });
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const statusBounds = (await status.boundingBox())!;
+    const resumeBounds = (await resume.boundingBox())!;
+    expect(Math.abs(statusBounds.width - liveStatusBounds.width)).toBeLessThan(2);
+    expect(resumeBounds.x).toBeGreaterThanOrEqual(statusBounds.x + statusBounds.width);
+    expect(Math.abs(statusBounds.y + statusBounds.height / 2 - resumeBounds.y - resumeBounds.height / 2)).toBeLessThan(2);
+    await expect(panel.getByText('Приостановлено', { exact: true })).toBeVisible();
+    await expect.poll(panelFits).toBe(true);
+
+    const sync = panel.getByRole('button', { name: 'Синхронизировать' });
+    await sync.scrollIntoViewIfNeeded();
+    await expect(sync).toBeInViewport({ ratio: 1 });
+    await expect.poll(panelFits).toBe(true);
+    expect(await panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expectNoHorizontalScroll(page);
+
+    const sent = page.waitForRequest((request) =>
+      request.method() === 'POST' && new URL(request.url()).pathname.endsWith(`/${MAIN_ID}/sync`));
+    await sync.click();
+    await sent;
+  });
 });
 
 test.describe('выбранная закрытая позиция', () => {
@@ -191,7 +345,7 @@ test.describe('подсказка автообновления на узком �
       await mockBusinessData(page);
       await loginThroughLanding(page);
       await expect(page.getByRole('link', { name: /^BTCUSDT/ })).toBeVisible();
-      await expect(page.getByText('REST-снимок устарел', { exact: true })).toBeVisible();
+      await expect(page.getByText('Есть ограничения', { exact: true })).toBeVisible();
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
       const heading = page.getByRole('heading', { name: 'Обзор счёта', exact: true });
@@ -251,7 +405,7 @@ test.describe('подсказка автообновления на узком �
   }
 });
 
-test('подсказка остаётся в окне, когда снимок счёта сдвигает кнопку с фокусом', async ({ page }) => {
+test('подсказка остаётся в окне при получении снимка счёта и сохраняет фокус', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 842 });
   await mockBusinessData(page);
   let releasePortfolio!: () => void;
@@ -264,17 +418,17 @@ test('подсказка остаётся в окне, когда снимок �
   try {
     await loginThroughLanding(page);
     await expect(page.getByRole('link', { name: /^BTCUSDT/ })).toBeVisible();
-    const freshness = page.getByText('REST-снимок устарел', { exact: true });
+    const capital = page.getByText('Общий капитал', { exact: true });
     const pause = page.getByRole('button', { name: 'Приостановить автообновление' });
     const tooltip = page.getByRole('tooltip');
-    await expect(freshness).toBeHidden();
+    await expect(capital).toBeHidden();
     await page.keyboard.press('Tab');
     await pause.focus();
     await expect(pause).toBeFocused();
     await expect(tooltip).toBeInViewport({ ratio: 1 });
 
     releasePortfolio();
-    await expect(freshness).toBeVisible();
+    await expect(capital).toBeVisible();
     await expect(pause).toBeFocused();
     await expect(tooltip).toBeInViewport({ ratio: 1 });
     await expectNoHorizontalScroll(page);
@@ -288,7 +442,7 @@ test('при смене режима автообновления подсказ
   await mockBusinessData(page);
   await loginThroughLanding(page);
   await expect(page.getByRole('link', { name: /^BTCUSDT/ })).toBeVisible();
-  await expect(page.getByText('REST-снимок устарел', { exact: true })).toBeVisible();
+  await expect(page.getByText('Есть ограничения', { exact: true })).toBeVisible();
 
   const pauseLabel = 'Приостановить автообновление';
   const resumeLabel = 'Возобновить автообновление';
@@ -406,7 +560,7 @@ for (const viewport of viewports) {
     await expect(summary).toBeVisible();
     await expect(summary.getByText('Общий капитал')).toBeVisible();
     await expect(summary.getByText('+$265')).toBeVisible();
-    await expect(page.getByText('REST-снимок устарел', { exact: true })).toBeVisible();
+    await expect(page.getByText('Есть ограничения', { exact: true })).toBeVisible();
 
     const exposureToggle = summary.locator('summary').filter({ hasText: 'Экспозиция' });
     await exposureToggle.click();
@@ -434,7 +588,7 @@ for (const viewport of viewports) {
     await expect(page.getByRole('row', { name: /^ADAUSDT/ })).toBeVisible();
     await expect(page.getByRole('row', { name: /^XRPUSDT/ })).toHaveCount(0);
     await expect(page.getByRole('row', { name: /^SOLUSDT/ })).toHaveCount(0);
-    await expect(page.getByLabel('Состояние')).toHaveCount(0);
+    await expect(page.getByLabel('Состояние', { exact: true })).toHaveCount(0);
     await expectNoHorizontalScroll(page);
 
     await page.getByLabel('Символ').fill('ADAUSDT');

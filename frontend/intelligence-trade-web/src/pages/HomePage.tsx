@@ -1,13 +1,13 @@
 import { presentError } from '../errors/errorPresentation';
 import { StatusMessage } from '../ui/StatusMessage';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/authContext';
 import { ObservationDetails } from '../freshness/FreshnessDetails';
 import { factualFreshnessLabel, valuationFreshnessLabel } from '../freshness/freshness';
 import { AutoUpdateControl } from '../layout/AutoUpdateControl';
 import { explicitPresentation, isStaleSessionAccessFailure, resourceUnavailable, type ScreenReader } from '../realtime/autoUpdates';
-import { useAutoUpdates } from '../realtime/autoUpdatesContext';
+import { useAutoUpdates, useAutoUpdateState } from '../realtime/autoUpdatesContext';
 import { useRealtimeInvalidation } from '../realtime/useRealtimeInvalidation';
 import { listConnections, syncConnection } from '../connections/connectionsApi';
 import type { ExchangeAccount } from '../connections/connectionTypes';
@@ -157,6 +157,8 @@ export function HomePage() {
   const previewId = useId();
   const previewTitleId = useId();
   const opening = useRef(0);
+  const accountDisclosure = useRef<HTMLDetailsElement>(null);
+  const tabbingThroughOverviewControls = useRef(false);
   const previewClose = useRef<HTMLButtonElement>(null);
   const [previewMeta, setPreviewMeta] = useState<HTMLSpanElement | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
@@ -636,11 +638,28 @@ export function HomePage() {
           {selectedAccount && <p className="overview-account-label">{selectedAccount.displayName}</p>}
           <h1>Обзор счёта</h1>
         </div>
-        <div className="overview-controls">
+        <div
+          className="overview-controls"
+          onKeyDown={(event) => {
+            tabbingThroughOverviewControls.current = event.key === 'Tab';
+          }}
+          onKeyUp={() => { tabbingThroughOverviewControls.current = false; }}
+          onBlur={(event) => {
+            const nextFocus = event.relatedTarget;
+            if (tabbingThroughOverviewControls.current && nextFocus
+              && !event.currentTarget.contains(nextFocus) && accountDisclosure.current?.open) {
+              accountDisclosure.current.open = false;
+            }
+            tabbingThroughOverviewControls.current = false;
+          }}
+        >
           {selectedAccount && (
             <SelectedAccountPanel
+              key={selectedAccount.id}
+              ref={accountDisclosure}
               account={selectedAccount}
-              portfolio={currentPortfolio?.portfolio ?? null}
+              portfolioLoad={currentPortfolio}
+              hasDisplayedPositions={Boolean(currentPositions?.items.length)}
               now={accounts?.loadedAt ?? 0}
               syncing={selectedSync?.running === true}
               onSync={() => void handleSync(selectedAccount)}
@@ -755,53 +774,156 @@ export function HomePage() {
   );
 }
 
+const AUTO_UPDATE_MODE_LABELS = {
+  live: 'Включено',
+  paused: 'Приостановлено',
+  resuming: 'Возобновляется',
+  failed: 'Не удалось возобновить',
+} as const;
+
+function overviewStatus(account: ExchangeAccount, load: PortfolioLoad | null) {
+  if (account.connectionStatus === 'unavailable') {
+    return { label: 'Нет связи', tone: 'danger' };
+  }
+  if (account.connectionStatus !== 'connected') {
+    return { label: CONNECTION_STATUS_LABELS[account.connectionStatus], tone: 'neutral' };
+  }
+
+  const portfolio = load?.portfolio;
+  const valuationStatus = portfolio?.valuationFreshness?.status;
+  const current = portfolio?.isFresh && portfolio.isComplete && !load?.error
+    && portfolio.factualFreshness?.status === 'fresh'
+    && (valuationStatus === 'fresh' || valuationStatus === 'notApplicable');
+
+  return current
+    ? { label: 'Данные актуальны', tone: 'success' }
+    : { label: 'Есть ограничения', tone: 'warning' };
+}
+
+function restSnapshotLabel(load: PortfolioLoad | null): string {
+  if (load === null) return 'Загружается';
+  if (load.portfolio) {
+    return load.portfolio.isFresh
+      ? 'Актуален на момент последнего успешного ответа'
+      : 'Устарел на момент последнего успешного ответа';
+  }
+  return load.error ? 'Не подтверждён' : 'Данных пока нет';
+}
+
 function SelectedAccountPanel({
+  ref,
   account,
-  portfolio,
+  portfolioLoad,
+  hasDisplayedPositions,
   now,
   syncing,
   onSync,
 }: {
+  ref: Ref<HTMLDetailsElement>;
   account: ExchangeAccount;
-  portfolio: Portfolio | null;
+  portfolioLoad: PortfolioLoad | null;
+  hasDisplayedPositions: boolean;
   now: number;
   syncing: boolean;
   onSync: () => void;
 }) {
   const disabled = account.connectionStatus === 'disabled';
+  const { mode } = useAutoUpdateState();
+  const { label, tone } = overviewStatus(account, portfolioLoad);
+  const portfolio = portfolioLoad?.portfolio;
+  const factual = portfolio?.factualFreshness;
+  const valuation = portfolio?.valuationFreshness;
+  const panelTitle = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const controls = panel?.offsetParent;
+    if (!open || !panel || !(controls instanceof HTMLElement)) return;
+
+    const viewport = window.visualViewport;
+    const positionPanel = () => {
+      const { top, bottom } = controls.getBoundingClientRect();
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportHeight = viewport?.height ?? document.documentElement.clientHeight;
+      const roomBelow = Math.max(0, viewportTop + viewportHeight - bottom);
+      const roomAbove = Math.max(0, top - viewportTop);
+      const placeAbove = roomAbove > roomBelow && panel.scrollHeight > roomBelow;
+
+      panel.dataset.placement = placeAbove ? 'above' : 'below';
+      panel.style.setProperty('--overview-account-room', `${placeAbove ? roomAbove : roomBelow}px`);
+    };
+
+    let frame: number | null = null;
+    const schedulePosition = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        positionPanel();
+      });
+    };
+    const observer = new ResizeObserver(schedulePosition);
+
+    positionPanel();
+    observer.observe(controls);
+    const main = controls.closest('main');
+    if (main) observer.observe(main);
+    window.addEventListener('resize', schedulePosition);
+    window.addEventListener('scroll', schedulePosition, { passive: true });
+    viewport?.addEventListener('resize', schedulePosition);
+    viewport?.addEventListener('scroll', schedulePosition);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', schedulePosition);
+      window.removeEventListener('scroll', schedulePosition);
+      viewport?.removeEventListener('resize', schedulePosition);
+      viewport?.removeEventListener('scroll', schedulePosition);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [open]);
 
   return (
-    <details className="overview-account">
-      <summary className="button button-secondary">
-        {account.displayName}
-        <span className={`connection-status connection-status-${account.connectionStatus}`}>
-          {CONNECTION_STATUS_LABELS[account.connectionStatus]}
-        </span>
-        {portfolio && (
-          <span className={portfolio.isFresh ? 'data-state-ok' : 'data-state-warning'}>
-            {portfolio.isFresh ? 'REST-снимок актуален' : 'REST-снимок устарел'}
-          </span>
-        )}
-        {portfolio?.factualFreshness && portfolio.factualFreshness.status !== 'fresh' && (
-          <span className="data-state-warning">Фактические данные: {factualFreshnessLabel(portfolio.factualFreshness.status)}</span>
-        )}
-        {portfolio?.valuationFreshness && !['fresh', 'notApplicable'].includes(portfolio.valuationFreshness.status) && (
-          <span className="data-state-warning">Рыночные данные: {valuationFreshnessLabel(portfolio.valuationFreshness.status)}</span>
-        )}
+    <details className="overview-account" ref={ref} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="button button-secondary" data-tone={tone}>
+        <span className="overview-status-dot" aria-hidden="true" />
+        <span aria-live="polite">{label}</span>
       </summary>
-      <div className="panel account-panel">
+      <div className="panel account-panel" ref={panelRef} role="region" aria-labelledby={panelTitle} tabIndex={0}>
+        <h2 id={panelTitle} className="overview-account-panel-title">Состояние данных</h2>
+        {account.connectionStatus === 'unavailable' && (portfolio || hasDisplayedPositions) && (
+          <p className="muted">Показаны последние сохранённые данные.</p>
+        )}
         <dl className="connection-details">
+          <div><dt>Подключение</dt><dd>{CONNECTION_STATUS_LABELS[account.connectionStatus]}</dd></div>
           <ObservationDetails observation={account.realtimeObservation} />
-          {portfolio && (
-            <>
-              <div><dt>Фактическое состояние</dt><dd>{factualFreshnessLabel(portfolio.factualFreshness?.status)}
-                {portfolio.factualFreshness?.lastFullyReconciledAt && <> · сверка: <time dateTime={portfolio.factualFreshness.lastFullyReconciledAt}>{formatTimestamp(portfolio.factualFreshness.lastFullyReconciledAt)}</time></>}</dd></div>
-              <div><dt>Свежесть рыночной оценки</dt><dd>{valuationFreshnessLabel(portfolio.valuationFreshness?.status)}
-                {portfolio.valuationFreshness?.calculatedAt && <> · расчёт: <time dateTime={portfolio.valuationFreshness.calculatedAt}>{formatTimestamp(portfolio.valuationFreshness.calculatedAt)}</time></>}</dd></div>
-            </>
-          )}
           <div>
-            <dt>Обновлено</dt>
+            <dt>REST-снимок</dt>
+            <dd>
+              {restSnapshotLabel(portfolioLoad)}
+              {portfolio?.isComplete === false && <span className="overview-account-detail-note">Данные неполные</span>}
+              {portfolioLoad?.error && (
+                <span className="overview-account-detail-note">Актуальность при последней попытке не подтверждена.</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Фактические данные</dt>
+            <dd>
+              {factualFreshnessLabel(factual?.status)}
+              {factual?.lastFullyReconciledAt && <> · сверка: <time dateTime={factual.lastFullyReconciledAt}>{formatTimestamp(factual.lastFullyReconciledAt)}</time></>}
+            </dd>
+          </div>
+          <div>
+            <dt>Рыночные данные</dt>
+            <dd>
+              {valuationFreshnessLabel(valuation?.status)}
+              {valuation?.calculatedAt && <> · расчёт: <time dateTime={valuation.calculatedAt}>{formatTimestamp(valuation.calculatedAt)}</time></>}
+            </dd>
+          </div>
+          <div><dt>Автообновление</dt><dd>{AUTO_UPDATE_MODE_LABELS[mode]}</dd></div>
+          <div>
+            <dt>Последняя успешная синхронизация</dt>
             <dd>
               {account.lastSyncedAt === null ? (
                 'Синхронизаций ещё не было'
@@ -814,27 +936,6 @@ function SelectedAccountPanel({
           </div>
         </dl>
 
-        {portfolio !== null && (
-          <ul className="data-state">
-            {portfolio.isFresh ? (
-              <li className="data-state-ok">REST-снимок актуален на момент ответа</li>
-            ) : (
-              <li className="data-state-warning">
-                REST-снимок устарел
-                {account.lastSyncedAt !== null && (
-                  <>
-                    . Последняя успешная синхронизация:{' '}
-                    <time dateTime={account.lastSyncedAt}>{formatTimestamp(account.lastSyncedAt)}</time>
-                  </>
-                )}
-              </li>
-            )}
-            {!portfolio.isComplete && <li className="data-state-warning">Данные неполные</li>}
-          </ul>
-        )}
-        {account.connectionStatus === 'unavailable' && (
-          <p className="muted">Подключение недоступно: показаны последние сохранённые данные.</p>
-        )}
         {disabled && <p className="muted">Подключение отключено: синхронизация недоступна.</p>}
 
         <div className="connection-actions">
