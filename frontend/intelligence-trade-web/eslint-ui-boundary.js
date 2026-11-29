@@ -9,12 +9,16 @@ const testPackages = new Set([
 ]);
 const testFile = /\.test\.tsx?$/u;
 const moduleFile = /\.tsx?$/u;
+// Include competing Vite targets even though the UI policy only accepts TS(X).
+const viteExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'];
 const networkApis = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'sendBeacon']);
 const globalObjects = new Set(['window', 'self', 'globalThis', 'navigator']);
 const vitestLoaders = new Set(['importActual', 'importMock', 'mock', 'doMock']);
 
 function propertyName(node, key = node.property) {
-  return !node.computed && key.type === 'Identifier' ? key.name : key.value;
+  if (!node.computed && key.type === 'Identifier') return key.name;
+  if (key.type === 'TemplateLiteral' && key.expressions.length === 0) return key.quasis[0].value.cooked;
+  return key.value;
 }
 
 function scopeVariable(source, node) {
@@ -27,18 +31,22 @@ function scopeVariable(source, node) {
 
 function resolveUiModule(specifier, filename) {
   const requested = path.resolve(path.dirname(filename), specifier);
-  const candidates = moduleFile.test(requested) ? [requested] : [
-    `${requested}.ts`, `${requested}.tsx`, path.join(requested, 'index.ts'), path.join(requested, 'index.tsx'),
-  ];
-  const matches = candidates.flatMap((candidate) => {
-    if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) return [];
-    return [realpathSync(candidate)];
-  });
-  if (matches.length !== 1) return null;
+  const isDirectory = statSync(requested, { throwIfNoEntry: false })?.isDirectory();
+  if (isDirectory &&
+      statSync(path.join(requested, 'package.json'), { throwIfNoEntry: false })) return null;
 
-  const relative = path.relative(uiRoot, matches[0]);
+  const candidates = [requested];
+  for (const extension of viteExtensions) {
+    candidates.push(`${requested}${extension}`);
+    if (isDirectory) candidates.push(path.join(requested, `index${extension}`));
+  }
+  const matches = candidates.filter((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile());
+  if (matches.length !== 1 || !moduleFile.test(matches[0])) return null;
+
+  const target = realpathSync(matches[0]);
+  const relative = path.relative(uiRoot, target);
   if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
-  return moduleFile.test(matches[0]) ? matches[0] : null;
+  return moduleFile.test(target) ? target : null;
 }
 
 export const uiBoundary = {
@@ -78,7 +86,10 @@ export const uiBoundary = {
     }
 
     function isGlobalObject(node) {
-      return node?.type === 'Identifier' && globalObjects.has(node.name) && !scopeVariable(source, node)?.defs.length;
+      if (node?.type === 'Identifier') {
+        return globalObjects.has(node.name) && !scopeVariable(source, node)?.defs.length;
+      }
+      return node?.type === 'MemberExpression' && globalObjects.has(propertyName(node)) && isGlobalObject(node.object);
     }
 
     function checkVitestReference(reference) {
