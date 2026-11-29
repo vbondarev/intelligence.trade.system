@@ -11,6 +11,9 @@ const testFile = /\.test\.tsx?$/u;
 const moduleFile = /\.tsx?$/u;
 // Include competing Vite targets even though the UI policy only accepts TS(X).
 const viteExtensions = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'];
+const viteSourceExtensions = new Map([
+  ['.js', ['.ts', '.tsx']], ['.jsx', ['.tsx']], ['.mjs', ['.mts']], ['.cjs', ['.cts']],
+]);
 const networkApis = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'sendBeacon']);
 const globalObjects = new Set(['window', 'self', 'globalThis', 'navigator']);
 const vitestLoaders = new Set(['importActual', 'importMock', 'mock', 'doMock']);
@@ -36,6 +39,10 @@ function resolveUiModule(specifier, filename) {
       statSync(path.join(requested, 'package.json'), { throwIfNoEntry: false })) return null;
 
   const candidates = [requested];
+  const outputExtension = path.extname(requested);
+  for (const sourceExtension of viteSourceExtensions.get(outputExtension) ?? []) {
+    candidates.push(`${requested.slice(0, -outputExtension.length)}${sourceExtension}`);
+  }
   for (const extension of viteExtensions) {
     candidates.push(`${requested}${extension}`);
     if (isDirectory) candidates.push(path.join(requested, `index${extension}`));
@@ -70,7 +77,7 @@ export const uiBoundary = {
       const name = specifier.value;
       if (uiPackages.has(name) || (isTest && testPackages.has(name))) return;
 
-      if (typeof name === 'string' && (name.startsWith('./') || name.startsWith('../')) && !name.includes('\\')) {
+      if (typeof name === 'string' && (name.startsWith('./') || name.startsWith('../')) && !/[\\?#\u0000]/u.test(name)) {
         const target = resolveUiModule(name, context.filename);
         if (target && (isTest || !testFile.test(target))) return;
       }
