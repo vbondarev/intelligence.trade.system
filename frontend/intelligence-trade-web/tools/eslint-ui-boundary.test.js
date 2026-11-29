@@ -22,6 +22,7 @@ test('компоненты могут использовать UI-библиот
     export type Status = typeof import('../StatusMessage').StatusMessage;
     export const Badge = () => <Text><StatusMessage kind="empty" text="Пусто" /></Text>;
   `);
+  await check('src/ui/Badge.tsx', 'export { StatusMessage } from "./StatusMessage.js";');
 });
 
 test('unit-тест может импортировать компоненты и использовать vi с локальным путём', async () => {
@@ -90,14 +91,18 @@ test('неоднозначная цель с JS-файлом не проходи
   const component = path.join(directory, 'Component.tsx');
   const typeScript = path.join(directory, 'View.ts');
   const javaScript = path.join(directory, 'View.js');
+  const competing = path.join(directory, 'View.js.ts');
   try {
     await writeFile(typeScript, 'export const View = "typescript";');
     await check(component, 'export { View } from "./View";');
+    await check(component, 'export { View } from "./View.js";');
+    await writeFile(competing, 'export const View = "competing";');
+    await check(component, 'export { View } from "./View.js";', ['dependency']);
     await writeFile(javaScript, 'export const View = "javascript";');
     await check(component, 'export { View } from "./View";', ['dependency']);
     await check(component, 'export { View } from "./View.ts";');
   } finally {
-    for (const file of [typeScript, javaScript]) {
+    for (const file of [typeScript, javaScript, competing]) {
       await unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
     }
     await rmdir(directory);
