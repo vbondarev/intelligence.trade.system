@@ -833,15 +833,64 @@ function SelectedAccountPanel({
   const portfolio = portfolioLoad?.portfolio;
   const factual = portfolio?.factualFreshness;
   const valuation = portfolio?.valuationFreshness;
+  const panelTitle = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const controls = panel?.offsetParent;
+    if (!open || !panel || !(controls instanceof HTMLElement)) return;
+
+    const viewport = window.visualViewport;
+    const positionPanel = () => {
+      const { top, bottom } = controls.getBoundingClientRect();
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportHeight = viewport?.height ?? document.documentElement.clientHeight;
+      const roomBelow = Math.max(0, viewportTop + viewportHeight - bottom);
+      const roomAbove = Math.max(0, top - viewportTop);
+      const placeAbove = roomAbove > roomBelow && panel.scrollHeight > roomBelow;
+
+      panel.dataset.placement = placeAbove ? 'above' : 'below';
+      panel.style.setProperty('--overview-account-room', `${placeAbove ? roomAbove : roomBelow}px`);
+    };
+
+    let frame: number | null = null;
+    const schedulePosition = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        positionPanel();
+      });
+    };
+    const observer = new ResizeObserver(schedulePosition);
+
+    positionPanel();
+    observer.observe(controls);
+    const main = controls.closest('main');
+    if (main) observer.observe(main);
+    window.addEventListener('resize', schedulePosition);
+    window.addEventListener('scroll', schedulePosition, { passive: true });
+    viewport?.addEventListener('resize', schedulePosition);
+    viewport?.addEventListener('scroll', schedulePosition);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', schedulePosition);
+      window.removeEventListener('scroll', schedulePosition);
+      viewport?.removeEventListener('resize', schedulePosition);
+      viewport?.removeEventListener('scroll', schedulePosition);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [open]);
 
   return (
-    <details className="overview-account" ref={ref}>
+    <details className="overview-account" ref={ref} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="button button-secondary" data-tone={tone}>
         <span className="overview-status-dot" aria-hidden="true" />
         <span aria-live="polite">{label}</span>
       </summary>
-      <div className="panel account-panel">
-        <h2 className="overview-account-panel-title">Состояние данных</h2>
+      <div className="panel account-panel" ref={panelRef} role="region" aria-labelledby={panelTitle} tabIndex={0}>
+        <h2 id={panelTitle} className="overview-account-panel-title">Состояние данных</h2>
         {account.connectionStatus === 'unavailable' && (portfolio || hasDisplayedPositions) && (
           <p className="muted">Показаны последние сохранённые данные.</p>
         )}

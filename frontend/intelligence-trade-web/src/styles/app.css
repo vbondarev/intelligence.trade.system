@@ -1019,7 +1019,7 @@ h2.section-title {
 .overview-controls {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, max-content) max-content;
+  grid-template-columns: minmax(0, max-content) 2.75rem;
   justify-content: end;
   align-items: start;
   gap: var(--space-2);
@@ -1030,7 +1030,9 @@ h2.section-title {
 
 .overview-account {
   grid-column: 1;
+  justify-self: end;
   min-width: 0;
+  max-inline-size: 100%;
 }
 
 .overview-account > summary {
@@ -1071,7 +1073,20 @@ h2.section-title {
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-end: 0;
   inline-size: min(22rem, 100cqi);
+  max-block-size: max(0px, calc(var(--overview-account-room, 100dvh) - var(--space-3)));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   overflow-wrap: anywhere;
+}
+
+.overview-account .account-panel[data-placement="above"] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + var(--space-2));
+}
+
+.overview-account .account-panel:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .overview-account-panel-title {
@@ -1090,6 +1105,7 @@ h2.section-title {
 
 .overview-auto-updates > p:not(.screen-reader-only) {
   grid-column: 1 / -1;
+  min-inline-size: 0;
   max-inline-size: 22rem;
   overflow-wrap: anywhere;
 }

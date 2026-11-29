@@ -180,6 +180,8 @@ for (const scenario of [
     } else {
       await status.press('Enter');
       await page.keyboard.press('Tab');
+      await expect(panel).toBeFocused();
+      await page.keyboard.press('Tab');
       await expect(panel.getByRole('button', { name: 'Синхронизировать' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(pause).toBeFocused();
@@ -189,6 +191,73 @@ for (const scenario of [
     }
   });
 }
+
+test.describe('подробности статуса на низком экране', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test('при потере связи панель помещается в окне и прокручивается до синхронизации', async ({ page, isMobile }) => {
+    await mockOverviewDesign(page, 'offline');
+    const account = {
+      id: MAIN_ID,
+      displayName: 'BYBIT / USDT',
+      exchange: 'bybit',
+      connectionStatus: 'unavailable',
+      capabilities: ['readBalance', 'readPositions'],
+      lastSyncedAt: '2026-10-06T10:00:00Z',
+      realtimeObservation: {
+        status: 'degraded',
+        lastConnectedAt: '2026-10-06T09:00:00Z',
+        lastHeartbeatAt: '2026-10-06T09:59:00Z',
+        reasonCode: 'private_websocket_heartbeat_timeout',
+      },
+    };
+    await page.route('**/bff/me/exchange-accounts', (route) => route.fulfill({ json: { items: [account] } }));
+    await page.route(`**/bff/me/exchange-accounts/${MAIN_ID}/sync`, (route) => route.fulfill({ json: account }));
+    await loginThroughLanding(page);
+    await expect(page.getByRole('link', { name: /^XRPUSDT/ })).toBeVisible();
+
+    const status = page.locator('.overview-account > summary');
+    await expect(status).toHaveText('Нет связи');
+    if (isMobile) {
+      await status.tap();
+    } else {
+      await status.press('Enter');
+    }
+    const panel = page.locator('.overview-account .account-panel');
+    await expect(panel.getByRole('heading', { name: 'Состояние данных' })).toBeVisible();
+    const panelFits = async () => {
+      const bounds = (await panel.boundingBox())!;
+      return bounds.y >= -0.5 && bounds.y + bounds.height <= 568.5;
+    };
+    await expect.poll(panelFits).toBe(true);
+    const liveStatusBounds = (await status.boundingBox())!;
+
+    const pause = page.getByRole('button', { name: 'Приостановить автообновление' });
+    await pause.click();
+    const resume = page.getByRole('button', { name: 'Возобновить автообновление' });
+    await expect(resume).toBeInViewport({ ratio: 1 });
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const statusBounds = (await status.boundingBox())!;
+    const resumeBounds = (await resume.boundingBox())!;
+    expect(Math.abs(statusBounds.width - liveStatusBounds.width)).toBeLessThan(2);
+    expect(resumeBounds.x).toBeGreaterThanOrEqual(statusBounds.x + statusBounds.width);
+    expect(Math.abs(statusBounds.y + statusBounds.height / 2 - resumeBounds.y - resumeBounds.height / 2)).toBeLessThan(2);
+    await expect(panel.getByText('Приостановлено', { exact: true })).toBeVisible();
+    await expect.poll(panelFits).toBe(true);
+
+    const sync = panel.getByRole('button', { name: 'Синхронизировать' });
+    await sync.scrollIntoViewIfNeeded();
+    await expect(sync).toBeInViewport({ ratio: 1 });
+    await expect.poll(panelFits).toBe(true);
+    expect(await panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expectNoHorizontalScroll(page);
+
+    const sent = page.waitForRequest((request) =>
+      request.method() === 'POST' && new URL(request.url()).pathname.endsWith(`/${MAIN_ID}/sync`));
+    await sync.click();
+    await sent;
+  });
+});
 
 test.describe('выбранная закрытая позиция', () => {
   test.use({ hasTouch: false, isMobile: false });
