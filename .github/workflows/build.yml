@@ -759,6 +759,14 @@ jobs:
       - name: HTTPS BFF session cookie security gate
         run: bash .github/scripts/https-security-e2e.sh
 
+      - name: Hold original attempt open for description-edit proof
+        if: >-
+          github.event_name == 'pull_request' && github.event.action == 'opened' &&
+          github.run_attempt == '1' && github.base_ref == 'validation/278-race-base' &&
+          github.head_ref == 'validation/278-race'
+        timeout-minutes: 5
+        run: sleep 240
+
       - name: Show Compose authentication logs on failure
         if: failure()
         run: docker compose -f backend/compose.yaml logs identity-db-init identity-migrations identity api bff frontend auth-test-seeder
