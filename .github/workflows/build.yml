@@ -36,6 +36,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BASE_REF: ${{ github.base_ref }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           PUSH_AFTER_SHA: ${{ github.sha }}
         run: |
@@ -182,6 +184,15 @@ jobs:
           if [[ "$docs_only" == true ]]; then
             emit_route docs "All changed paths are in the documentation/instructions whitelist."
           elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
+            if [[ "$PR_HEAD_REF" == validation/278-r3-measure && "$PR_BASE_REF" == validation/278-r3-measure-base ]]; then
+              echo "Diagnostic natural=ui-only head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
+              case "$GITHUB_RUN_ATTEMPT" in
+                1|2|5|6|9|10)
+                  emit_route full "Controlled measurement: natural ui-only, counterfactual full."
+                  exit 0
+                  ;;
+              esac
+            fi
             emit_route ui-only "All changes are additions or modifications to eligible UI files."
           else
             emit_route full "The event or changed files require the full CI path."
@@ -576,11 +587,19 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
+        id: diagnostic_npm
         uses: actions/setup-node@v7
         with:
           node-version-file: frontend/intelligence-trade-web/.nvmrc
           cache: npm
           cache-dependency-path: frontend/intelligence-trade-web/package-lock.json
+
+      - name: Record diagnostic Node and npm cache
+        env:
+          NPM_HIT: ${{ steps.diagnostic_npm.outputs.cache-hit }}
+          ARCH: ${{ runner.arch }}
+        run: |
+          printf 'ITS278 arch=%s npm-hit=%s node=%s\n' "$ARCH" "$NPM_HIT" "$(node --version)"
 
       - name: Install dependencies
         run: npm ci
@@ -713,11 +732,19 @@ jobs:
         run: bash .github/scripts/compose-auth-smoke.sh
 
       - name: Setup Node.js
+        id: diagnostic_npm
         uses: actions/setup-node@v7
         with:
           node-version-file: frontend/intelligence-trade-web/.nvmrc
           cache: npm
           cache-dependency-path: frontend/intelligence-trade-web/package-lock.json
+
+      - name: Record diagnostic Node and npm cache
+        env:
+          NPM_HIT: ${{ steps.diagnostic_npm.outputs.cache-hit }}
+          ARCH: ${{ runner.arch }}
+        run: |
+          printf 'ITS278 arch=%s npm-hit=%s node=%s\n' "$ARCH" "$NPM_HIT" "$(node --version)"
 
       - name: Install Playwright
         working-directory: frontend/intelligence-trade-web
@@ -726,6 +753,16 @@ jobs:
           npx playwright install --with-deps chromium webkit
 
       # Frontend и BFF проверяются раздельно: healthy frontend не означает доступный BFF и наоборот.
+      - name: Record diagnostic build and browser environment
+        working-directory: frontend/intelligence-trade-web
+        run: |
+          docker version --format 'ITS278 Docker {{.Client.Version}} {{.Server.Version}}'
+          echo "ITS278 Compose $(docker compose version --short)"
+          echo "ITS278 Buildx $(docker buildx version)"
+          echo "ITS278 Playwright $(npx playwright --version)"
+          docker image inspect --format 'ITS278 registry-image {{join .RepoDigests ","}}' postgres:16-alpine
+          echo "ITS278 docker-input $(git rev-parse HEAD:backend) $(git rev-parse HEAD:frontend/intelligence-trade-web)"
+
       - name: Wait for frontend and BFF
         shell: bash
         run: |
@@ -758,6 +795,10 @@ jobs:
 
       - name: HTTPS BFF session cookie security gate
         run: bash .github/scripts/https-security-e2e.sh
+
+      - name: Record diagnostic Compose images
+        run: |
+          docker image inspect --format 'ITS278 local-image {{join .RepoTags ","}} {{.Id}}' backend-realtime-e2e-driver:latest backend-identity-migrations:latest backend-identity:latest backend-api:latest backend-bff:latest backend-frontend:latest backend-auth-test-seeder:latest
 
       - name: Show Compose authentication logs on failure
         if: failure()
