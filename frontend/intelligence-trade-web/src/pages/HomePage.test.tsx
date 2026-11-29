@@ -62,6 +62,8 @@ function portfolio(overrides: Partial<Portfolio> = {}, accountId = MAIN_ID): Por
     positionsFullyReconciled: true,
     isComplete: true,
     isFresh: true,
+    factualFreshness: { status: 'fresh', lastFullyReconciledAt: '2026-10-07T09:58:00Z' },
+    valuationFreshness: { status: 'fresh', calculatedAt: '2026-10-07T09:58:00Z' },
     currentPositionCount: 3,
     exposures: [{ settlementAsset: 'USDT', grossExposure: 13000, longExposure: 10000, shortExposure: 3000 }],
     ...overrides,
@@ -199,7 +201,7 @@ describe('HomePage account selection', () => {
     renderHome(`/app?account=${SECOND_ID}`, accountRoutes([mainAccount]));
 
     await findSummary();
-    expect(screen.getByText('Основной', { selector: 'summary' })).toBeVisible();
+    expect(screen.getByText('Основной', { selector: '.overview-account-label' })).toBeVisible();
     expect(screen.queryByLabelText('Подключение')).not.toBeInTheDocument();
     await waitFor(() => expect(searchParams().get('account')).toBe(MAIN_ID));
   });
@@ -243,16 +245,34 @@ describe('HomePage account selection', () => {
     renderHome(`/app?account=${UNAVAILABLE_ID}`, accountRoutes([mainAccount, unavailableAccount], UNAVAILABLE_ID));
 
     await findSummary();
-    await openAccountDetails();
-    expect(screen.getByText('Подключение недоступно: показаны последние сохранённые данные.')).toBeVisible();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Нет связи');
+    expect(screen.getByText('Показаны последние сохранённые данные.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
+  });
+
+  it.each([true, false])('при потере связи учитывает показанные позиции без снимка портфеля (%s)', async (hasPositions) => {
+    renderHome(`/app?account=${UNAVAILABLE_ID}`, accountRoutes([unavailableAccount], UNAVAILABLE_ID, {
+      portfolio: () => new Response(null, { status: 204 }),
+      positions: () => page(hasPositions ? [position({ exchangeAccountId: UNAVAILABLE_ID })] : []),
+    }));
+
+    await (hasPositions ? screen.findByText('BTCUSDT') : screen.findByText('Текущих позиций нет.'));
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Нет связи');
+    if (hasPositions) {
+      expect(within(details).getByText('Показаны последние сохранённые данные.')).toBeVisible();
+    } else {
+      expect(within(details).queryByText('Показаны последние сохранённые данные.')).not.toBeInTheDocument();
+    }
   });
 
   it('отключает синхронизацию для отключённого подключения', async () => {
     renderHome(`/app?account=${DISABLED_ID}`, accountRoutes([mainAccount, disabledAccount], DISABLED_ID));
 
     await findSummary();
-    await openAccountDetails();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Отключено');
     expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeDisabled();
     expect(screen.getByText('Подключение отключено: синхронизация недоступна.')).toBeVisible();
   });
@@ -271,6 +291,9 @@ describe('HomePage account selection', () => {
 
     await findSummary();
     expect(searchParams().get('account')).toBe(UNKNOWN_ID);
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Не проверено');
+    expect(valueOf(details, 'Последняя успешная синхронизация')).toBe('Синхронизаций ещё не было');
     expect(urls(requests, portfolioUrl(UNKNOWN_ID))).toHaveLength(1);
   });
 });
@@ -284,6 +307,9 @@ describe('HomePage portfolio summary', () => {
     renderHome('/app', accountRoutes([mainAccount], MAIN_ID, { portfolio: () => new Promise<Response>(() => {}) }));
 
     expect(await screen.findByText('Загружаем портфель…')).toBeVisible();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Есть ограничения');
+    expect(valueOf(details, 'REST-снимок')).toBe('Загружается');
   });
 
   it('explains a missing portfolio for 204', async () => {
@@ -294,6 +320,9 @@ describe('HomePage portfolio summary', () => {
 
     expect(await screen.findByText('Данных портфеля пока нет. Запустите синхронизацию подключения.')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Сводка' })).not.toBeInTheDocument();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Есть ограничения');
+    expect(valueOf(details, 'REST-снимок')).toBe('Данных пока нет');
   });
 
   it('показывает суммы счёта в USD, количество позиций и свежесть полного снимка', async () => {
@@ -307,9 +336,10 @@ describe('HomePage portfolio summary', () => {
     expect(valueOf(summary, 'Нереализованный PnL')).toBe('+$265');
     expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
     const account = await openAccountDetails();
+    expect(account.querySelector('summary')).toHaveTextContent('Данные актуальны');
     expect(within(account).getByText('Подключено')).toBeVisible();
-    expect(within(account).getByText('REST-снимок актуален на момент ответа')).toBeVisible();
-    expect(valueOf(account, 'Обновлено')).toBe('2 минуты назад');
+    expect(valueOf(account, 'REST-снимок')).toBe('Актуален на момент последнего успешного ответа');
+    expect(valueOf(account, 'Последняя успешная синхронизация')).toBe('2 минуты назад');
     expect(within(account).queryByText('Данные неполные')).not.toBeInTheDocument();
   });
 
@@ -318,16 +348,116 @@ describe('HomePage portfolio summary', () => {
 
     await findSummary();
     const account = await openAccountDetails();
-    expect(within(account).getByText(/REST-снимок устарел.*Последняя успешная синхронизация/)).toHaveTextContent('Последняя успешная синхронизация');
-    expect(within(account).queryByText('REST-снимок актуален на момент ответа')).not.toBeInTheDocument();
+    expect(account.querySelector('summary')).toHaveTextContent('Есть ограничения');
+    expect(valueOf(account, 'REST-снимок')).toBe('Устарел на момент последнего успешного ответа');
+    expect(within(account).getByText('Последняя успешная синхронизация').nextElementSibling?.querySelector('time'))
+      .toHaveAttribute('dateTime', mainAccount.lastSyncedAt);
   });
 
   it('отмечает неполные данные', async () => {
     renderHome('/app', accountRoutes([mainAccount], MAIN_ID, { portfolio: () => jsonResponse(portfolio({ isComplete: false })) }));
 
     await findSummary();
-    await openAccountDetails();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Есть ограничения');
     expect(screen.getByText('Данные неполные')).toBeVisible();
+  });
+
+  it.each<{ factual?: string; valuation?: string; status: string; fields: string[] }>([
+    { factual: 'fresh', valuation: 'notApplicable', status: 'Данные актуальны', fields: ['Актуально', 'Не применяется'] },
+    { factual: 'stale', valuation: 'fresh', status: 'Есть ограничения', fields: ['Устарело', 'Актуально'] },
+    { factual: 'degraded', valuation: 'fresh', status: 'Есть ограничения', fields: ['Нарушено', 'Актуально'] },
+    { factual: 'fresh', valuation: 'partial', status: 'Есть ограничения', fields: ['Актуально', 'Частично'] },
+    { factual: 'fresh', valuation: 'stale', status: 'Есть ограничения', fields: ['Актуально', 'Устарело'] },
+    { factual: 'unknown', valuation: 'unrecognized', status: 'Есть ограничения', fields: ['Не подтверждено', 'Не подтверждено'] },
+    { status: 'Есть ограничения', fields: ['Не подтверждено', 'Не подтверждено'] },
+  ])('показывает $status при свежести $factual / $valuation', async ({ factual, valuation, status, fields }) => {
+    renderHome('/app', accountRoutes([mainAccount], MAIN_ID, { portfolio: () => jsonResponse(portfolio({
+      factualFreshness: factual ? { status: factual, lastFullyReconciledAt: null } : undefined,
+      valuationFreshness: valuation ? { status: valuation, calculatedAt: null } : undefined,
+    })) }));
+
+    await findSummary();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent(status);
+    expect(valueOf(details, 'Фактические данные')).toBe(fields[0]);
+    expect(valueOf(details, 'Рыночные данные')).toBe(fields[1]);
+  });
+
+  it('отмечает сохранённый снимок после ошибки фонового чтения и восстанавливает актуальность', async () => {
+    let response = () => jsonResponse(portfolio());
+    renderHome('/app', accountRoutes([mainAccount], MAIN_ID, { portfolio: () => response() }));
+    await findSummary();
+    const details = await openAccountDetails();
+    expect(details.querySelector('summary')).toHaveTextContent('Данные актуальны');
+
+    response = () => problem(503, 'service_unavailable');
+    act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
+    const unresolved = await within(details).findByText('Актуальность при последней попытке не подтверждена.');
+    expect(unresolved).toBeVisible();
+    expect(details.querySelector('summary')).toHaveTextContent('Есть ограничения');
+    expect(valueOf(details, 'REST-снимок')).toContain('Актуален на момент последнего успешного ответа');
+    expect(screen.getByRole('region', { name: 'Сводка' })).toBeVisible();
+
+    response = () => jsonResponse(portfolio());
+    act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
+    await waitFor(() => expect(details.querySelector('summary')).toHaveTextContent('Данные актуальны'));
+    expect(unresolved).not.toBeInTheDocument();
+    expect(details.open).toBe(true);
+  });
+
+  it('закрывает сведения при смене счёта и не показывает прежний снимок', async () => {
+    const pending = deferred<Response>();
+    renderHome('/app', {
+      ...accountRoutes([mainAccount, secondAccount]),
+      [portfolioUrl(SECOND_ID)]: () => pending.promise,
+      [positionsUrl(SECOND_ID)]: () => page([]),
+    });
+    await findSummary();
+    const first = await openAccountDetails();
+    expect(first.querySelector('summary')).toHaveTextContent('Данные актуальны');
+
+    await userEvent.selectOptions(screen.getByLabelText('Подключение'), SECOND_ID);
+    const secondStatus = await screen.findByText('Есть ограничения');
+    expect(first).not.toBeInTheDocument();
+    expect(secondStatus.closest('details')).not.toHaveAttribute('open');
+    const second = await openAccountDetails();
+    expect(valueOf(second, 'REST-снимок')).toBe('Загружается');
+
+    await act(async () => pending.resolve(jsonResponse(portfolio({}, SECOND_ID))));
+    expect(second.querySelector('summary')).toHaveTextContent('Данные актуальны');
+    expect(second.open).toBe(true);
+  });
+
+  it('меняет режим обновления независимо от раскрытия сведений и свежести', async () => {
+    renderHome('/app', accountRoutes([mainAccount]));
+    const summary = await screen.findByText('Данные актуальны');
+    const details = summary.closest('details');
+    const pause = screen.getByRole('button', { name: 'Приостановить автообновление' });
+    expect(details).not.toHaveAttribute('open');
+    await userEvent.click(pause);
+    expect(details).not.toHaveAttribute('open');
+    expect(summary).toHaveTextContent('Данные актуальны');
+
+    const open = await openAccountDetails();
+    expect(valueOf(open, 'Автообновление')).toBe('Приостановлено');
+    await userEvent.click(screen.getByRole('button', { name: 'Возобновить автообновление' }));
+    await screen.findByRole('button', { name: 'Приостановить автообновление' });
+    expect(open.open).toBe(true);
+    expect(valueOf(open, 'Автообновление')).toBe('Включено');
+    expect(summary).toHaveTextContent('Данные актуальны');
+  });
+
+  it('убирает раскрытые сведения с пути фокуса при выходе из группы управления', async () => {
+    renderHome('/app', accountRoutes([mainAccount]));
+    const details = await openAccountDetails();
+    const pause = screen.getByRole('button', { name: 'Приостановить автообновление' });
+
+    pause.focus();
+    expect(details.open).toBe(true);
+    await userEvent.tab();
+    expect(details.open).toBe(false);
+    expect(pause).not.toHaveFocus();
   });
 
   it('shows a portfolio error by machine-readable status without server text', async () => {
@@ -728,12 +858,12 @@ describe('HomePage manual sync bound to its account', () => {
     await new Promise((settle) => setTimeout(settle, 0));
 
     expect(searchParams().get('account')).toBe(SECOND_ID);
-    expect(screen.getByText('Второй', { selector: 'summary' })).toBeVisible();
+    expect(screen.getByText('Второй', { selector: '.overview-account-label' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Открытые 7' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'ETHUSDC · 2,4 LONG' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'BTCUSDT · 0,15 LONG' })).not.toBeInTheDocument();
     expect(screen.queryByText('Синхронизация завершена.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
+    expect(within(await openAccountDetails()).getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
     expect(urls(requests, portfolioUrl(MAIN_ID))).toHaveLength(1);
     expect(urls(requests, positionsUrl(MAIN_ID))).toHaveLength(1);
     expect(urls(requests, portfolioUrl(SECOND_ID))).toHaveLength(1);
@@ -741,7 +871,7 @@ describe('HomePage manual sync bound to its account', () => {
 
     await userEvent.selectOptions(screen.getByLabelText('Подключение'), MAIN_ID);
     expect(await screen.findByText('Синхронизация завершена.')).toBeVisible();
-    expect(screen.getByText('Основной', { selector: 'summary' })).toBeVisible();
+    expect(screen.getByText('Основной', { selector: '.overview-account-label' })).toBeVisible();
   });
 
   it('не запускает вторую синхронизацию счёта, пока выполняется первая', async () => {
@@ -750,7 +880,7 @@ describe('HomePage manual sync bound to its account', () => {
     await startMainSyncAndSwitchToSecond();
 
     await userEvent.selectOptions(screen.getByLabelText('Подключение'), MAIN_ID);
-    const running = await screen.findByRole('button', { name: 'Синхронизация…' });
+    const running = within(await openAccountDetails()).getByRole('button', { name: 'Синхронизация…' });
     expect(running).toBeDisabled();
     await userEvent.dblClick(running);
 
@@ -771,9 +901,9 @@ describe('HomePage manual sync bound to its account', () => {
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Bybit сейчас недоступен. Повторите попытку позже.')).not.toBeInTheDocument();
-    expect(screen.getByText('Второй', { selector: 'summary' })).toBeVisible();
+    expect(screen.getByText('Второй', { selector: '.overview-account-label' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'ETHUSDC · 2,4 LONG' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
+    expect(within(await openAccountDetails()).getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
     expect(urls(requests, syncUrl(MAIN_ID))).toHaveLength(1);
   });
 });
@@ -797,7 +927,7 @@ describe('HomePage async race protection', () => {
     await screen.findByRole('link', { name: 'ETHUSDC · 2,4 LONG' });
     await new Promise((settle) => setTimeout(settle, 0));
     expect(screen.getByRole('button', { name: 'Открытые 7' })).toBeVisible();
-    expect(screen.getByText('Второй', { selector: 'summary' })).toBeVisible();
+    expect(screen.getByText('Второй', { selector: '.overview-account-label' })).toBeVisible();
   });
 
   it('не подменяет текущий список первой страницей прежнего фильтра', async () => {

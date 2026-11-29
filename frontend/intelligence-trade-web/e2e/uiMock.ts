@@ -163,7 +163,7 @@ export async function mockPositionPage(page: Page, action: PositionAction = 'hol
   return timelineRequests;
 }
 
-export async function mockOverviewDesign(page: Page) {
+export async function mockOverviewDesign(page: Page, status: 'current' | 'limited' | 'offline' = 'current') {
   const xrp = positionFixture({
     id: 'xrp', exchangeAccountId: MAIN_ID, symbol: 'XRPUSDT', side: 'short', size: 170,
     averageEntryPrice: 0.9485, markPrice: 0.9570, positionValue: 163.20, unrealizedPnl: -8.24,
@@ -174,7 +174,7 @@ export async function mockOverviewDesign(page: Page) {
     position('sol', 'SOLUSDT', 'short', 'USDT', { averageEntryPrice: 142.20, markPrice: 145.10, positionValue: 72.30, unrealizedPnl: -7.10 }),
   ];
   await page.route('**/bff/me/exchange-accounts', (route) => route.fulfill({ json: {
-    items: [{ id: MAIN_ID, displayName: 'BYBIT / USDT', exchange: 'bybit', connectionStatus: 'connected',
+    items: [{ id: MAIN_ID, displayName: 'BYBIT / USDT', exchange: 'bybit', connectionStatus: status === 'offline' ? 'unavailable' : 'connected',
       capabilities: ['readBalance', 'readPositions'], lastSyncedAt: '2026-10-06T10:00:00Z' }],
   } }));
   await page.route('**/bff/me/exchange-accounts/' + MAIN_ID + '/portfolio', (route) => route.fulfill({ json: {
@@ -184,7 +184,9 @@ export async function mockOverviewDesign(page: Page) {
     totalUnrealizedPnl: -12.64,
     positionsFullyReconciled: true,
     isComplete: true,
-    isFresh: true,
+    isFresh: status !== 'offline',
+    factualFreshness: { status: status === 'current' ? 'fresh' : 'degraded', lastFullyReconciledAt: '2026-10-06T10:00:00Z' },
+    valuationFreshness: { status: status === 'current' ? 'fresh' : 'partial', calculatedAt: '2026-10-06T10:00:00Z' },
     currentPositionCount: rows.length,
     exposures: [{ settlementAsset: 'USDT', grossExposure: 423.80, longExposure: 188.30, shortExposure: 235.50 }],
   } }));
