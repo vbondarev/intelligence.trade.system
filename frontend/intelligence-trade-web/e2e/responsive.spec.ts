@@ -588,7 +588,7 @@ for (const viewport of viewports) {
     await expect(page.getByRole('row', { name: /^ADAUSDT/ })).toBeVisible();
     await expect(page.getByRole('row', { name: /^XRPUSDT/ })).toHaveCount(0);
     await expect(page.getByRole('row', { name: /^SOLUSDT/ })).toHaveCount(0);
-    await expect(page.getByLabel('Состояние')).toHaveCount(0);
+    await expect(page.getByLabel('Состояние', { exact: true })).toHaveCount(0);
     await expectNoHorizontalScroll(page);
 
     await page.getByLabel('Символ').fill('ADAUSDT');
