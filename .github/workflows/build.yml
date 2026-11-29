@@ -60,6 +60,17 @@ jobs:
             esac
           }
 
+          is_ui_path() {
+            case "$1" in
+              frontend/intelligence-trade-web/src/ui/*.tsx|frontend/intelligence-trade-web/src/ui/*.test.ts|frontend/intelligence-trade-web/src/styles/*.css)
+                return 0
+                ;;
+              *)
+                return 1
+                ;;
+            esac
+          }
+
           emit_route() {
             local ci_path="$1"
             local reason="$2"
@@ -139,26 +150,42 @@ jobs:
           esac
 
           changed_paths_file="$RUNNER_TEMP/changed-paths"
-          if ! git diff --no-renames --name-only -z "$diff_base_sha" "$diff_head_sha" > "$changed_paths_file"; then
+          if ! git diff --raw --no-renames -z "$diff_base_sha" "$diff_head_sha" > "$changed_paths_file"; then
             select_full "Unable to calculate the changed-file list."
           fi
 
-          while IFS= read -r -d '' changed_path; do
+          docs_only=true
+          ui_only=true
+          while IFS= read -r -d '' header; do
+            if ! IFS= read -r -d '' changed_path || [[ -z "$changed_path" ]] ||
+                [[ ! "$header" =~ ^:([0-7]{6})\ ([0-7]{6})\ [0-9a-f]+\ [0-9a-f]+\ ([ADMTUXB])$ ]]; then
+              select_full "Unexpected changed-file record."
+            fi
+            old_mode="${BASH_REMATCH[1]}"
+            new_mode="${BASH_REMATCH[2]}"
+            status="${BASH_REMATCH[3]}"
             changed_paths+=("$changed_path")
+            if ! is_whitelisted "$changed_path"; then
+              docs_only=false
+            fi
+            if ! is_ui_path "$changed_path" || [[ "$new_mode" != 100644 ]] ||
+                [[ ! ( "$status" == A && "$old_mode" == 000000 ) &&
+                    ! ( "$status" == M && "$old_mode" == 100644 ) ]]; then
+              ui_only=false
+            fi
           done < "$changed_paths_file"
 
           if (( ${#changed_paths[@]} == 0 )); then
             select_full "The changed-file range is empty."
           fi
 
-          for changed_path in "${changed_paths[@]}"; do
-            if ! is_whitelisted "$changed_path"; then
-              emit_route full "At least one changed path is outside the documentation/instructions whitelist."
-              exit 0
-            fi
-          done
-
-          emit_route docs "All changed paths are in the documentation/instructions whitelist."
+          if [[ "$docs_only" == true ]]; then
+            emit_route docs "All changed paths are in the documentation/instructions whitelist."
+          elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
+            emit_route ui-only "All changes are additions or modifications to eligible UI files."
+          else
+            emit_route full "The event or changed files require the full CI path."
+          fi
 
       - name: Identify the pull request snapshot
         id: snapshot
@@ -197,7 +224,7 @@ jobs:
               or type(number) is not int or number < 1
               or not isinstance(base_ref, str) or not base_ref
               or os.environ["GITHUB_REF"] != f"refs/pull/{number}/merge"
-              or ci_path not in {"docs", "full"}
+              or ci_path not in {"docs", "full", "ui-only"}
               or not all(isinstance(s, str) and re.fullmatch(r"[0-9a-f]{40}", s)
                          for s in (head, base, merge))
           ):
@@ -247,15 +274,19 @@ jobs:
           run_number = int(os.environ["GITHUB_RUN_NUMBER"])
           snapshot = os.environ["SNAPSHOT"]
           head = os.environ["PR_HEAD"]
-          required = {"classify-changes", "agent-assets-validation", "ci-gate"}
-          if os.environ["CI_PATH"] == "docs":
-              required.add("docs-validation")
+          ci_path = os.environ["CI_PATH"]
+          backend_name = "Backend · Build, Tests & Coverage"
+          expected = dict.fromkeys(("classify-changes", "agent-assets-validation", "ci-gate"), "success")
+          if ci_path == "docs":
+              expected["docs-validation"] = "success"
           else:
-              required.update({
-                  "Backend · Build, Tests & Coverage",
-                  "Frontend · Build & Checks",
-                  "Full stack · Containers & E2E (PR)",
-              })
+              expected["Frontend · Build & Checks"] = "success"
+              expected["Full stack · Containers & E2E (PR)"] = "success"
+              if ci_path == "ui-only":
+                  expected["pr-workflow-validation"] = "success"
+                  expected[backend_name] = "skipped"
+              else:
+                  expected[backend_name] = "success"
           deadline = monotonic() + 25
 
           def api_pages(path, key, **filters):
@@ -283,15 +314,15 @@ jobs:
 
           def matches(run_id, attempt):
               jobs = list(api_pages(f"runs/{run_id}/attempts/{attempt}/jobs", "jobs"))
-              applicable = [job for job in jobs if job["name"] in required]
+              applicable = [job for job in jobs if job["name"] in expected]
               by_name = {job["name"]: job for job in applicable}
-              if required != by_name.keys() or len(applicable) != len(required):
+              if expected.keys() != by_name.keys() or len(applicable) != len(expected):
                   return False
               for job in applicable:
                   if (
                       job["run_id"] != run_id or job["run_attempt"] != attempt
                       or job["head_sha"] != head or job["status"] != "completed"
-                      or job["conclusion"] != "success"
+                      or job["conclusion"] != expected[job["name"]]
                   ):
                       return False
               marker = f"PR snapshot v1 {snapshot}"
@@ -452,7 +483,7 @@ jobs:
     name: Backend · Build, Tests & Coverage
     runs-on: ubuntu-latest
     needs: [classify-changes, pr-ci-reuse]
-    if: &run_full_checks >-
+    if: >-
       !cancelled() && needs['classify-changes'].result == 'success' &&
       needs['classify-changes'].outputs.ci_path == 'full' &&
       !(needs['pr-ci-reuse'].result == 'success' &&
@@ -526,7 +557,14 @@ jobs:
     name: Frontend · Build & Checks
     runs-on: ubuntu-latest
     needs: [classify-changes, pr-ci-reuse]
-    if: *run_full_checks
+    if: >-
+      !cancelled() && needs['classify-changes'].result == 'success' &&
+      (needs['classify-changes'].outputs.ci_path == 'full' ||
+      (needs['classify-changes'].outputs.ci_path == 'ui-only' && github.event_name == 'pull_request')) &&
+      !(needs['pr-ci-reuse'].result == 'success' &&
+      needs['pr-ci-reuse'].outputs.source_run != '' &&
+      needs['pr-ci-reuse'].outputs.source_attempt != '' &&
+      needs['pr-ci-reuse'].outputs.snapshot == needs['classify-changes'].outputs.snapshot)
     defaults:
       run:
         working-directory: frontend/intelligence-trade-web
@@ -738,7 +776,8 @@ jobs:
     if: >-
       !cancelled() && needs['classify-changes'].result == 'success' &&
       needs.frontend.result == 'success' &&
-      needs['classify-changes'].outputs.ci_path == 'full' && github.event_name == 'pull_request'
+      (needs['classify-changes'].outputs.ci_path == 'full' ||
+      needs['classify-changes'].outputs.ci_path == 'ui-only') && github.event_name == 'pull_request'
     steps: *full_stack_steps
 
   ci-gate:
@@ -821,7 +860,7 @@ jobs:
 
           if [[ "$REUSE_RESULT" == "success" && -n "$SOURCE_RUN" && -n "$SOURCE_ATTEMPT" &&
                 "$REUSE_SNAPSHOT" == "$CI_SNAPSHOT" ]]; then
-            if [[ "$EVENT_NAME" != "pull_request" || ! "$CI_PATH" =~ ^(docs|full)$ ||
+            if [[ "$EVENT_NAME" != "pull_request" || ! "$CI_PATH" =~ ^(docs|full|ui-only)$ ||
                   ! "$CI_SNAPSHOT" =~ ^[0-9a-f]{64}$ ||
                   ! "$SOURCE_RUN" =~ ^[1-9][0-9]*$ || ! "$SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
               echo "Invalid prior CI attempt proof." >&2
@@ -842,6 +881,14 @@ jobs:
               [[ "$BACKEND_RESULT" == "skipped" ]]
               [[ "$FRONTEND_RESULT" == "skipped" ]]
               [[ "$PR_E2E_RESULT" == "skipped" ]]
+              [[ "$PUSH_E2E_RESULT" == "skipped" ]]
+              ;;
+            ui-only)
+              [[ "$EVENT_NAME" == "pull_request" ]]
+              [[ "$DOCS_VALIDATION_RESULT" == "skipped" ]]
+              [[ "$BACKEND_RESULT" == "skipped" ]]
+              [[ "$FRONTEND_RESULT" == "success" ]]
+              [[ "$PR_E2E_RESULT" == "success" ]]
               [[ "$PUSH_E2E_RESULT" == "skipped" ]]
               ;;
             full)

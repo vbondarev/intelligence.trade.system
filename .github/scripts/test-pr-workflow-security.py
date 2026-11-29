@@ -294,22 +294,41 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
         self.assertNotIn(".github/scripts/", lookup)
 
     def test_lookup_skip_cannot_suppress_normal_route(self) -> None:
-        self.assertIn("needs: [classify-changes, pr-ci-reuse]", self.workflow)
-        for name in ("docs-validation", "backend", "frontend", "docker-build-pr", "docker-build"):
+        route = "needs['classify-changes'].outputs.ci_path"
+        for name, allowed_route in (
+            ("docs-validation", f"{route} == 'docs'"),
+            ("backend", f"{route} == 'full'"),
+            ("frontend", f"({route} == 'full' || ({route} == 'ui-only' && github.event_name == 'pull_request'))"),
+        ):
             with self.subTest(job=name):
                 job = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", self.workflow)[1]
-                if name == "frontend":
-                    self.assertIn("if: *run_full_checks", job)
-                else:
-                    self.assertIn("!cancelled()", job)
-                    self.assertIn("needs['classify-changes'].result == 'success'", job)
-                if name in {"docs-validation", "backend"}:
-                    self.assertIn("needs['pr-ci-reuse'].result == 'success'", job)
-                    self.assertIn("outputs.source_attempt != ''", job)
-                elif name in {"docker-build-pr", "docker-build"}:
-                    self.assertIn("needs.frontend.result == 'success'", job)
-                    self.assertNotIn("pr-ci-reuse", job)
-        self.assertIn("needs.backend.result == 'success'", self.workflow)
+                self.assertIn("needs: [classify-changes, pr-ci-reuse]", job)
+                condition = re.search(r"(?m)^    if: >-\n((?:^ {6}[^\n]*\n)+)", job)[1]
+                self.assertEqual(
+                    " ".join(condition.split()),
+                    "!cancelled() && needs['classify-changes'].result == 'success' && "
+                    f"{allowed_route} && !(needs['pr-ci-reuse'].result == 'success' && "
+                    "needs['pr-ci-reuse'].outputs.source_run != '' && "
+                    "needs['pr-ci-reuse'].outputs.source_attempt != '' && "
+                    "needs['pr-ci-reuse'].outputs.snapshot == needs['classify-changes'].outputs.snapshot)",
+                )
+        for name, dependencies, allowed_route in (
+            ("docker-build-pr", ("classify-changes", "frontend"),
+             f"({route} == 'full' || {route} == 'ui-only') && github.event_name == 'pull_request'"),
+            ("docker-build", ("classify-changes", "backend", "frontend"),
+             f"{route} == 'full' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"),
+        ):
+            with self.subTest(job=name):
+                job = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", self.workflow)[1]
+                needs = re.search(r"(?m)^    needs:\n((?:^      - [\w-]+\n)+)", job)[1]
+                self.assertEqual(tuple(re.findall(r"- ([\w-]+)", needs)), dependencies)
+                condition = re.search(r"(?m)^    if: >-\n((?:^ {6}[^\n]*\n)+)", job)[1]
+                backend = "needs.backend.result == 'success' && " if "backend" in dependencies else ""
+                self.assertEqual(
+                    " ".join(condition.split()),
+                    "!cancelled() && needs['classify-changes'].result == 'success' && "
+                    f"{backend}needs.frontend.result == 'success' && {allowed_route}",
+                )
         self.assertIn("- name: Reject cancelled CI\n        if: cancelled()\n        run: exit 1", self.workflow)
 
     def _run_inline_python(self, step, env, event=None, open_url=None):
@@ -341,7 +360,12 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
         return response
 
     def test_snapshot_only_accepts_description_edits(self) -> None:
-        env = {"GITHUB_REF": "refs/pull/243/merge", "GITHUB_SHA": "c" * 40, "CI_PATH": "full"}
+        for route in ("docs", "full", "ui-only"):
+            with self.subTest(route=route):
+                self._assert_snapshot_only_accepts_description_edits(route)
+
+    def _assert_snapshot_only_accepts_description_edits(self, route) -> None:
+        env = {"GITHUB_REF": "refs/pull/243/merge", "GITHUB_SHA": "c" * 40, "CI_PATH": route}
         body_change = {"body": {"from": None}}
         for action, changes, eligible in (
             ("edited", body_change, True),
@@ -359,27 +383,53 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                 self.assertRegex(result, r"digest=[0-9a-f]{64}")
 
     def test_lookup_requires_real_successful_jobs_from_one_identical_attempt(self) -> None:
+        for route in ("docs", "full", "ui-only"):
+            with self.subTest(route=route):
+                self._assert_lookup_requires_real_successful_jobs(route)
+
+    def _assert_lookup_requires_real_successful_jobs(self, route) -> None:
         snapshot, head = "d" * 64, "a" * 40
         run = {"id": 50, "path": ".github/workflows/build.yml", "run_number": 5,
                "event": "pull_request", "head_sha": head, "run_attempt": 2,
                "status": "completed", "conclusion": "success"}
-        names = ("classify-changes", "agent-assets-validation", "ci-gate",
-                 "Backend · Build, Tests & Coverage", "Frontend · Build & Checks",
-                 "Full stack · Containers & E2E (PR)")
+        backend = "Backend · Build, Tests & Coverage"
+        names = ("classify-changes", "agent-assets-validation", "ci-gate")
+        if route == "docs":
+            names += ("docs-validation",)
+        else:
+            names += (backend, "Frontend · Build & Checks", "Full stack · Containers & E2E (PR)")
+            if route == "ui-only":
+                names = (*names[:-1], "pr-workflow-validation", names[-1])
         env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_NUMBER": "10", "SNAPSHOT": snapshot,
-               "PR_HEAD": head, "CI_PATH": "full", "GH_TOKEN": "fixture"}
-        for variant in ("exact", "mixed-history", "other-head", "other-target", "mixed-attempt", "skipped",
-                        "duplicate", "in-progress", "failed", "cancelled", "missing", "api-error"):
+               "PR_HEAD": head, "CI_PATH": route, "GH_TOKEN": "fixture"}
+        variants = ("exact", "mixed-history", "other-head", "other-target", "other-route", "mixed-attempt",
+                    "skipped", "cancelled-job", "missing-job", "duplicate", "in-progress", "failed", "cancelled",
+                    "missing", "api-error")
+        if route == "ui-only":
+            variants += ("backend-ran", "missing-pr-validation", "frontend-reused")
+        for variant in variants:
             with self.subTest(variant=variant):
                 candidate = dict(run)
-                marker = "e" * 64 if variant == "other-target" else snapshot
+                marker = "e" * 64 if variant in {"other-target", "other-route"} else snapshot
                 jobs = [{"name": name, "run_id": 50, "run_attempt": 2, "head_sha": head,
                          "status": "completed", "conclusion": "success", "steps": []} for name in names]
                 jobs[0]["steps"] = [{"name": f"PR snapshot v1 {marker}", "conclusion": "success"}]
+                if route == "ui-only":
+                    next(job for job in jobs if job["name"] == backend)["conclusion"] = (
+                        "success" if variant == "backend-ran" else "skipped"
+                    )
                 if variant == "mixed-attempt":
                     jobs[-1]["run_attempt"] = 1
                 elif variant == "skipped":
                     jobs[-1]["conclusion"] = "skipped"
+                elif variant == "cancelled-job":
+                    jobs[-1]["conclusion"] = "cancelled"
+                elif variant == "missing-job":
+                    jobs.pop()
+                elif variant == "missing-pr-validation":
+                    jobs = [job for job in jobs if job["name"] != "pr-workflow-validation"]
+                elif variant == "frontend-reused":
+                    next(job for job in jobs if job["name"] == "Frontend · Build & Checks")["conclusion"] = "skipped"
                 elif variant == "duplicate":
                     jobs.append(dict(jobs[-1]))
                 elif variant == "other-head":
