@@ -133,6 +133,8 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
 
     let frame = 0;
     let gestureFrame = 0;
+    let restoreFrame = 0;
+    let gestureId = 0;
     let wheelTimer: ReturnType<typeof setTimeout> | undefined;
     let before: ViewSnapshot | null = null;
     let gestureKey: string | null = null;
@@ -148,6 +150,8 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
     };
     function begin() {
       if (before && gestureKey === key.current) return;
+      gestureId += 1;
+      cancelAnimationFrame(restoreFrame);
       before = {
         view: readView(chart),
         logical: chart.timeScale().getVisibleLogicalRange(),
@@ -159,25 +163,34 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
     function finish(cancelled = false) {
       const previous = before;
       const previousKey = gestureKey;
+      const completedGesture = gestureId;
       before = null;
       cancelAnimationFrame(gestureFrame);
       gestureFrame = requestAnimationFrame(() => {
         gestureFrame = 0;
-        if (!previous || key.current !== previousKey) return;
+        if (!previous || chartRef.current !== chart || key.current !== previousKey) return;
         if (cancelled) {
-          restoreView(chart, previous, revision.current);
+          const restoredRevision = revision.current;
+          restoreView(chart, previous, restoredRevision);
           manualTime.current = previous.manualTime;
+          // Lightweight Charts применяет диапазон в своём кадре отрисовки.
+          restoreFrame = requestAnimationFrame(() => {
+            if (gestureId !== completedGesture || chartRef.current !== chart ||
+                key.current !== previousKey || revision.current !== restoredRevision) return;
+            const restored = readView(chart);
+            setView(restored);
+            setAnnouncement(viewDescription(restored));
+          });
+          return;
         }
         const next = readView(chart);
         const logical = chart.timeScale().getVisibleLogicalRange();
         const movedTime = previous.logical?.from !== logical?.from || previous.logical?.to !== logical?.to;
         const changed = movedTime || previous.view.auto !== next.auto ||
           previous.view.price?.from !== next.price?.from || previous.view.price?.to !== next.price?.to;
-        if (!cancelled && !changed) return;
-        if (!cancelled) {
-          if (movedTime) manualTime.current = true;
-          setUndo(previous);
-        }
+        if (!changed) return;
+        if (movedTime) manualTime.current = true;
+        setUndo(previous);
         setView(next);
         setAnnouncement(viewDescription(next));
       });
@@ -215,6 +228,7 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(gestureFrame);
+      cancelAnimationFrame(restoreFrame);
       clearTimeout(wheelTimer);
       container.removeEventListener('pointerdown', pointerDown, true);
       container.removeEventListener('wheel', wheel, true);
