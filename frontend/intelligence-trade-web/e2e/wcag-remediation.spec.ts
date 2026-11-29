@@ -328,10 +328,13 @@ test('pinch меняет вид графика, touch cancellation восста�
   const status = page.locator('.chart-view-status');
   const undo = chart.getByRole('button', { name: 'Отменить изменение вида' });
   const canvas = page.locator('.position-chart canvas').first();
-  await expect(chart.getByText(/Автомасштаб цен включён/)).toBeVisible();
+  const view = chart.getByText(/Автомасштаб цен включён/);
+  await expect(view).toBeVisible();
+  const initialView = await view.innerText();
   await chart.getByRole('button', { name: 'Увеличить масштаб времени' }).click();
-  await expect(status).toContainText('UTC');
-  const before = await status.textContent();
+  await expect(view).not.toHaveText(initialView);
+  const before = await view.innerText();
+  await expect(status).toHaveText(before);
 
   async function pinch(end: 'touchEnd' | 'touchCancel') {
     await canvas.scrollIntoViewIfNeeded();
@@ -347,13 +350,13 @@ test('pinch меняет вид графика, touch cancellation восста�
   }
 
   await pinch('touchCancel');
-  await expect(status).toHaveText(before!);
+  await expect(status).toHaveText(before);
   await expect(undo).toBeDisabled();
   await pinch('touchEnd');
   await expect(undo).toBeEnabled();
-  await expect(status).not.toHaveText(before!);
+  await expect(status).not.toHaveText(before);
   await undo.click();
-  await expect(status).toHaveText(before!);
+  await expect(status).toHaveText(before);
 });
 
 test('ошибки формы: знакомые поля получают подсказки, черновик остаётся без ключей', async ({ page }) => {
