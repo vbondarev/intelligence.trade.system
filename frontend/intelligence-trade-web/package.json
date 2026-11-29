@@ -10,7 +10,7 @@
     "build": "vite build",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "test:unit": "vitest run",
+    "test:unit": "node --test tools/eslint-ui-boundary.test.js && vitest run",
     "test:e2e": "playwright test"
   },
   "dependencies": {
