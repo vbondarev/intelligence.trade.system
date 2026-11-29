@@ -616,6 +616,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Hold original attempt open for description-edit proof
+        if: >-
+          github.event_name == 'pull_request' && github.event.action == 'opened' &&
+          github.run_attempt == '1' && github.base_ref == 'validation/278-a01-race1-base' &&
+          github.head_ref == 'validation/278-a01-race1'
+        timeout-minutes: 5
+        run: sleep 240
+
       - name: Set up shared Buildx builder
         id: buildx
         uses: docker/setup-buildx-action@v4.4.1
