@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
@@ -47,8 +49,10 @@ const invalid = [
   ['fetch', 'void fetch("/bff/auth/session");', 'network'],
   ['window.fetch', 'void window.fetch("/bff/auth/session");', 'network'],
   ['свойство globalThis', 'void globalThis["fetch"]("/bff/auth/session");', 'network'],
+  ['свойство с шаблонным литералом', 'void globalThis[`fetch`]("/bff/auth/session");', 'network'],
   ['деструктуризация', 'const { fetch: request } = self; void request("/bff/auth/session");', 'network'],
   ['sendBeacon', 'navigator.sendBeacon("/bff");', 'network'],
+  ['window.navigator.sendBeacon', 'window.navigator.sendBeacon("/bff");', 'network'],
   ['WebSocket', 'new window.WebSocket("/bff");', 'network'],
   ['import()', 'void import("./StatusMessage");', 'dynamic'],
   ['import.meta.glob', 'import.meta.glob("./*.tsx");', 'dynamic'],
@@ -79,4 +83,42 @@ for (const [name, code, reason] of invalidVitest) {
 
 test('правило действует только в src/ui/', async () => {
   await check('src/auth/example.ts', 'void fetch("/bff/auth/session");');
+});
+
+test('неоднозначная цель с JS-файлом не проходит проверку', async () => {
+  const directory = await mkdtemp(fileURLToPath(new URL('../src/ui/fixture-', import.meta.url)));
+  const component = path.join(directory, 'Component.tsx');
+  const typeScript = path.join(directory, 'View.ts');
+  const javaScript = path.join(directory, 'View.js');
+  try {
+    await writeFile(typeScript, 'export const View = "typescript";');
+    await check(component, 'export { View } from "./View";');
+    await writeFile(javaScript, 'export const View = "javascript";');
+    await check(component, 'export { View } from "./View";', ['dependency']);
+    await check(component, 'export { View } from "./View.ts";');
+  } finally {
+    for (const file of [typeScript, javaScript]) {
+      await unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    }
+    await rmdir(directory);
+  }
+});
+
+test('package.json может изменить точку входа локального каталога', async () => {
+  const directory = await mkdtemp(fileURLToPath(new URL('../src/ui/fixture-', import.meta.url)));
+  const caller = fileURLToPath(new URL('../src/ui/Badge.tsx', import.meta.url));
+  const specifier = `./${path.basename(directory)}`;
+  const index = path.join(directory, 'index.ts');
+  const manifest = path.join(directory, 'package.json');
+  try {
+    await writeFile(index, 'export const View = "typescript";');
+    await check(caller, `export { View } from '${specifier}';`);
+    await writeFile(manifest, '{"main":"../../outside.js"}');
+    await check(caller, `export { View } from '${specifier}';`, ['dependency']);
+  } finally {
+    for (const file of [index, manifest]) {
+      await unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    }
+    await rmdir(directory);
+  }
 });
