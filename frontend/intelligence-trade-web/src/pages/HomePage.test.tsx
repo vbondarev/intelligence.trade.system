@@ -1259,18 +1259,20 @@ describe('HomePage position navigation', () => {
     await act(async () => detail.resolve(jsonResponse(positionFixture({
       side: 'short', positionValue: 432, unrealizedPnl: -11, averageEntryPrice: null, markPrice: 0.958,
     }))));
-    expect(await within(card).findByText('SHORT · 432 USDT')).toBeVisible();
-    const metrics = within(card).getByLabelText('Краткие параметры позиции');
-    expect(valueOf(metrics, 'PnL')).toBe('−11 USDT');
-    expect(valueOf(metrics, 'Вход')).toBe('—');
-    expect(valueOf(metrics, 'Mark позиции')).toBe('0,958');
+    expect(await within(card).findByText('SHORT', { exact: true })).toBeVisible();
+    expect(within(card).getByText(/Данные позиции/).querySelector('time')).toHaveAttribute('datetime', '2026-10-12T09:00:00Z');
+    expect(within(card).getByText('−11 USDT')).toBeVisible();
+    const metrics = within(card).getByRole('region', { name: 'Цена и объём' });
+    expect(valueOf(metrics, 'Стоимость позиции')).toBe('432 USDT');
+    expect(valueOf(metrics, 'Средняя цена входа')).toBe('—');
+    expect(valueOf(metrics, 'Mark (сохранённая)')).toBe('0,958');
     expect(ticker).toHaveAccessibleName('BTCUSDT · 0,15 LONG');
 
     lost = true;
     act(() => emitRealtime({ type: 'position.updated', positionId: btc.id }));
     await waitFor(() => expect(urls(requests, positionPath)).toHaveLength(2));
     await screen.findByText('Позиция недоступна.');
-    expect(screen.queryByText('SHORT · 432 USDT')).not.toBeInTheDocument();
+    expect(screen.queryByText('432 USDT', { exact: true })).not.toBeInTheDocument();
     expect(ticker).toHaveFocus();
   });
 
@@ -1321,17 +1323,19 @@ describe('HomePage position navigation', () => {
 
     const btcTicker = await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
     await userEvent.click(btcTicker);
-    await userEvent.click(await screen.findByRole('button', { name: 'Оценить позицию' }));
+    const evaluate = await screen.findByRole('button', { name: 'Оценить позицию' });
+    await waitFor(() => expect(evaluate).toHaveAttribute('aria-disabled', 'false'));
+    await userEvent.click(evaluate);
     await userEvent.click(screen.getByRole('link', { name: 'ETHUSDC · 2,4 LONG' }));
     await waitFor(() => expect(urls(requests, `${ethPath}/evaluation`)).toHaveLength(1));
     await userEvent.click(btcTicker);
-    expect(await screen.findByRole('button', { name: 'Оценка выполняется…' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оценить позицию' })).toHaveAttribute('aria-disabled', 'true'));
     await waitFor(() => expect(btcReads).toBe(2));
 
     await act(async () => { post.resolve(jsonResponse(evaluationFixture())); });
     await act(async () => { lateEth.resolve(new Response(null, { status: 204 })); });
     const active = screen.getByRole('region', { name: 'BTCUSDT' });
-    expect(await within(active).findByRole('button', { name: 'Переоценить' })).toBeEnabled();
+    await waitFor(() => expect(within(active).getByRole('button', { name: 'Оценить позицию' })).toHaveAttribute('aria-disabled', 'false'));
     expect(screen.queryByRole('region', { name: 'ETHUSDC' })).not.toBeInTheDocument();
     expect(urls(requests, `${btcPath}/evaluation`).filter((request) => request.init?.method === 'POST')).toHaveLength(1);
     expect(btcReads).toBe(3);
@@ -1393,14 +1397,16 @@ describe('HomePage position navigation', () => {
     const ticker = await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
     await userEvent.click(screen.getByRole('button', { name: 'Приостановить автообновление' }));
     await userEvent.click(ticker);
-    await userEvent.click(await screen.findByRole('button', { name: 'Оценить позицию' }));
+    const evaluate = await screen.findByRole('button', { name: 'Оценить позицию' });
+    await waitFor(() => expect(evaluate).toHaveAttribute('aria-disabled', 'false'));
+    await userEvent.click(evaluate);
     await userEvent.click(screen.getByRole('button', { name: 'Закрыть карточку позиции' }));
     await userEvent.click(ticker);
-    expect(await screen.findByRole('button', { name: 'Оценка выполняется…' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оценить позицию' })).toHaveAttribute('aria-disabled', 'true'));
     await waitFor(() => expect(evaluationReads).toBe(2));
     if (timing === 'пауза') {
       await act(async () => { post.resolve(jsonResponse(evaluationFixture())); });
-      expect(await screen.findByRole('button', { name: 'Переоценить' })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Оценить позицию' })).toHaveAttribute('aria-disabled', 'false'));
       expect(screen.getByRole('button', { name: 'Возобновить автообновление' })).toBeEnabled();
       expect(urls(requests, evaluationUrl).filter((request) => request.init?.method === 'POST')).toHaveLength(1);
       expect(evaluationReads).toBe(3);
@@ -1414,7 +1420,7 @@ describe('HomePage position navigation', () => {
     }
     await act(async () => { post.resolve(jsonResponse(evaluationFixture())); });
     expect(screen.getByText('Возобновляем автообновление…')).toBeVisible();
-    expect(screen.queryByText(/Оценка ещё не выполнялась/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Оценка ещё не проводилась/)).not.toBeInTheDocument();
     expect(evaluationReads).toBe(3);
     if (timing !== 'подготовленный') {
       await act(async () => { resumeEvaluation.resolve(empty()); });
@@ -1427,8 +1433,8 @@ describe('HomePage position navigation', () => {
     } else {
       expect(await screen.findByRole('button', { name: 'Приостановить автообновление' })).toBeVisible();
     }
-    expect(await screen.findByRole('button', { name: 'Переоценить' })).toBeEnabled();
-    expect(screen.queryByText(/Оценка ещё не выполнялась/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оценить позицию' })).toHaveAttribute('aria-disabled', 'false'));
+    expect(screen.queryByText(/Оценка ещё не проводилась/)).not.toBeInTheDocument();
     expect(urls(requests, evaluationUrl).filter((request) => request.init?.method === 'POST')).toHaveLength(1);
     expect(evaluationReads).toBe(4);
   });

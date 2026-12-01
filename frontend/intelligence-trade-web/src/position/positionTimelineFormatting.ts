@@ -56,6 +56,22 @@ export interface TimelineValueRow {
   sign?: 'positive' | 'negative' | null;
 }
 
+const SNAPSHOT_FIELDS = [
+  ['size', 'Размер', formatNumber],
+  ['averageEntryPrice', 'Средняя цена входа', formatPrice],
+  ['markPrice', 'Mark (сохранённая)', formatPrice],
+  ['positionValue', 'Стоимость', formatAssetAmount],
+  ['unrealizedPnl', 'Нереализованный PnL', formatSignedAssetAmount],
+  ['leverage', 'Плечо', formatLeverage],
+  ['breakEvenPrice', 'Безубыток', formatPrice],
+  ['liquidationPrice', 'Цена ликвидации', formatPrice],
+  ['takeProfit', 'Take Profit', formatPrice],
+  ['stopLoss', 'Stop Loss', formatPrice],
+  ['trailingStop', 'Trailing Stop', formatPrice],
+] as const satisfies readonly (readonly [
+  keyof PositionTimelinePositionSnapshot, string, (value: number | null, asset: string) => string,
+])[];
+
 /**
  * Идентичность события внутри одной позиции: используется как React key и для исключения
  * повторно полученных записей при продолжении.
@@ -101,23 +117,25 @@ function positionChangeSummary(change: PositionTimelinePositionChange): string {
  * активом расчёта позиции и не являются USD или реализованным результатом сделки.
  */
 export function snapshotRows(snapshot: PositionTimelinePositionSnapshot, settlementAsset: string): TimelineValueRow[] {
-  return [
-    { label: 'Размер', value: formatNumber(snapshot.size) },
-    { label: 'Средняя цена входа', value: formatPrice(snapshot.averageEntryPrice) },
-    { label: 'Mark (сохранённая)', value: formatPrice(snapshot.markPrice) },
-    { label: 'Стоимость', value: formatAssetAmount(snapshot.positionValue, settlementAsset) },
-    {
-      label: 'Нереализованный PnL',
-      value: formatSignedAssetAmount(snapshot.unrealizedPnl, settlementAsset),
-      sign: signOf(snapshot.unrealizedPnl),
-    },
-    { label: 'Плечо', value: formatLeverage(snapshot.leverage) },
-    { label: 'Безубыток', value: formatPrice(snapshot.breakEvenPrice) },
-    { label: 'Цена ликвидации', value: formatPrice(snapshot.liquidationPrice) },
-    { label: 'Take Profit', value: formatPrice(snapshot.takeProfit) },
-    { label: 'Stop Loss', value: formatPrice(snapshot.stopLoss) },
-    { label: 'Trailing Stop', value: formatPrice(snapshot.trailingStop) },
-  ];
+  return SNAPSHOT_FIELDS.map(([field, label, format]) => ({
+    label,
+    value: format(snapshot[field], settlementAsset),
+    sign: field === 'unrealizedPnl' ? signOf(snapshot.unrealizedPnl) : undefined,
+  }));
+}
+
+export function snapshotChanges(
+  before: PositionTimelinePositionSnapshot,
+  after: PositionTimelinePositionSnapshot,
+  settlementAsset: string,
+) {
+  return SNAPSHOT_FIELDS
+    .filter(([field]) => before[field] !== after[field])
+    .map(([field, label, format]) => ({
+      label,
+      before: format(before[field], settlementAsset),
+      after: format(after[field], settlementAsset),
+    }));
 }
 
 function signOf(value: number | null): 'positive' | 'negative' | null {

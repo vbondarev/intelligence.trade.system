@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { createChart, type UTCTimestamp } from 'lightweight-charts';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { createChart, type AutoscaleInfoProvider, type CandlestickSeriesPartialOptions, type UTCTimestamp } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PositionChart } from './PositionChart';
+import type { PriceLevel } from './positionChartAdapter';
 
 vi.mock('lightweight-charts', () => ({
   ColorType: { Solid: 'solid' },
@@ -11,6 +12,7 @@ vi.mock('lightweight-charts', () => ({
 }));
 
 type Range = { from: number; to: number };
+type ChartOptions = Omit<CandlestickSeriesPartialOptions, 'autoscaleInfoProvider'> & { autoscaleInfoProvider?: AutoscaleInfoProvider };
 
 const initial = { from: 0, to: 8 };
 const zoomed = { from: 2, to: 6 };
@@ -46,16 +48,22 @@ function chartFixture() {
     getVisibleRange: () => prices,
     options: () => ({ autoScale: auto }),
     setVisibleRange: (next: Range) => { prices = next; auto = false; },
-    setAutoScale: (enabled: boolean) => { auto = enabled; },
+    setAutoScale: vi.fn((enabled: boolean) => { auto = enabled; }),
+  };
+  const series = {
+    applyOptions: vi.fn<(options: ChartOptions) => void>(),
+    setData: vi.fn(),
+    createPriceLine: vi.fn(() => ({})),
+    removePriceLine: vi.fn(),
   };
   const chart = {
-    addSeries: () => ({ applyOptions: vi.fn(), setData: vi.fn() }),
+    addSeries: () => series,
     timeScale: () => time,
     priceScale: () => price,
     remove: vi.fn(),
   };
   vi.mocked(createChart).mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
-  return { time, price, move: (next: Range) => { range = next; } };
+  return { time, price, series, move: (next: Range) => { range = next; } };
 }
 
 function pointer(target: Element | Window, type: string, id: number) {
@@ -115,6 +123,58 @@ describe('PositionChart', () => {
     const undo = screen.getByRole('button', { name: 'Отменить изменение вида' });
     return { ...chart, status, undo, ...page };
   }
+
+  it('показывает подписанные уровни вместо встроенной линии закрытия только в открытой карточке', () => {
+    const { series } = chartFixture();
+    const previewLevels: PriceLevel[] = [
+      { kind: 'entry', title: 'Цена входа', price: 105, color: '#60a5fa', dashed: false },
+      { kind: 'lastPrice', title: 'Последняя цена', price: 105, color: '#c5d8f4', dashed: true },
+    ];
+    const { rerender } = render(<PositionChart candles={candles} levels={previewLevels} dataKey="btc:1h" label="График позиции" />);
+    expect(series.applyOptions).not.toHaveBeenCalledWith(expect.objectContaining({ priceLineVisible: false }));
+    expect(screen.queryByRole('list', { name: 'Ценовые уровни' })).not.toBeInTheDocument();
+
+    rerender(<PositionChart candles={candles} levels={previewLevels} dataKey="btc:1h" label="График позиции" presentation="open-preview" />);
+    expect(series.applyOptions).toHaveBeenCalledWith({ priceLineVisible: false, lastValueVisible: false });
+    expect(series.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'Последняя цена', price: 105, axisLabelVisible: true }));
+    const legend = screen.getByRole('list', { name: 'Ценовые уровни' });
+    expect(within(legend).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(legend).getByText('Цена входа')).toBeVisible();
+    expect(within(legend).getByText('Последняя цена')).toBeVisible();
+  });
+
+  it('добавляет дальние уровни к авторанжу и сохраняет ручной диапазон при обновлении уровней', () => {
+    const { price, series } = chartFixture();
+    const previewLevels: PriceLevel[] = [
+      { kind: 'liquidation', title: 'Ликвидация', price: 55, color: '#fb923c', dashed: false },
+      { kind: 'takeProfit', title: 'Take Profit', price: 160, color: '#4ade80', dashed: false },
+    ];
+    const chart = (levels: PriceLevel[]) => (
+      <PositionChart candles={candles} levels={levels} dataKey="btc:1h" label="График позиции" presentation="open-preview" />
+    );
+    const provider = () => series.applyOptions.mock.calls
+      .map(([options]) => options.autoscaleInfoProvider)
+      .filter((candidate) => candidate !== undefined)
+      .at(-1);
+    const base = { priceRange: { minValue: 90, maxValue: 110 }, margins: { above: 4, below: 2 } };
+    const { rerender } = render(chart(previewLevels));
+    expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 55, maxValue: 160 } });
+    expect(provider()?.(() => null)).toBeNull();
+    expect(provider()?.(() => ({ priceRange: null }))).toEqual({ priceRange: null });
+
+    const manual = { from: 85, to: 125 };
+    price.setVisibleRange(manual);
+    price.setAutoScale.mockClear();
+    rerender(chart([{ ...previewLevels[0]!, price: 44 }, previewLevels[1]!]));
+    expect(price.setAutoScale).not.toHaveBeenCalled();
+    expect(price.getVisibleRange()).toEqual(manual);
+    expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
+
+    fireEvent.click(screen.getByText('Вид графика'));
+    fireEvent.click(screen.getByRole('button', { name: 'Автомасштаб цен' }));
+    expect(price.setAutoScale).toHaveBeenCalledWith(true);
+    expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
+  });
 
   it('публикует статус после отложенного восстановления диапазона, не создавая Undo', () => {
     const { move, status, time, price, undo } = setup();

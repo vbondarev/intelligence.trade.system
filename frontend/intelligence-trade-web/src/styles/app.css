@@ -1304,6 +1304,79 @@ h2.section-title {
   font-size: var(--font-size-small);
 }
 
+.overview-preview-actions:empty {
+  display: none;
+}
+
+.overview-preview-header:has(.overview-preview-actions:not(:empty)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "title actions close" "meta meta meta";
+}
+
+.overview-preview-header:has(.overview-preview-actions:not(:empty)) h2 { grid-area: title; }
+.overview-preview-header:has(.overview-preview-actions:not(:empty)) .overview-preview-meta { grid-area: meta; }
+.overview-preview-header:has(.overview-preview-actions:not(:empty)) .overview-preview-close { grid-area: close; }
+
+.overview-preview-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.open-position-observed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.open-position-observed strong { color: var(--color-accent-text); }
+
+.open-position-pnl { margin: 0; }
+.open-position-pnl dt { color: var(--color-text-muted); font-size: var(--font-size-small); }
+.open-position-pnl dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
+.open-position-assess { flex: 0 0 auto; }
+.open-position-assess[aria-disabled="true"] { opacity: .65; }
+
+.open-position-recommendation {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-selected);
+}
+
+.open-position-evaluation-summary {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.open-position-evaluation-summary p { margin: 0; }
+.open-position-recommendation > .muted { margin: 0; }
+
+.open-position-tabs > [role="tabpanel"] { padding-block-start: var(--space-3); }
+.open-position-tabs [role="tablist"] { flex-wrap: wrap; }
+.open-position-tabs [role="tab"] { min-height: 2.75rem; }
+
+.open-position-summary > :not(:first-child) {
+  border-top: 1px solid var(--color-border);
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.open-position-summary dl { padding-block: var(--space-1); }
+.open-position-preview .chart-header .segmented { flex-wrap: wrap; }
+
+@media (max-width: 500px) {
+  .overview-preview-header:has(.overview-preview-actions:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title close" "meta meta" "actions actions";
+  }
+}
+
 .overview-preview-close {
   min-height: 2.125rem;
   min-width: 2.125rem;

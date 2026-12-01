@@ -1,0 +1,27 @@
+.position-chart-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.position-chart-levels li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.position-chart-level-color {
+  flex: none;
+  align-self: center;
+  width: var(--space-2);
+  height: 2px;
+}

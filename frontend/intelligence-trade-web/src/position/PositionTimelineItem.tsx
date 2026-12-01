@@ -15,6 +15,7 @@ import {
   CHANGE_CAUSE_LABELS,
   CHANGE_KIND_LABELS,
   TIMELINE_TYPE_LABELS,
+  snapshotChanges,
   snapshotRows,
   timelineItemSummary,
   type TimelineValueRow,
@@ -26,41 +27,85 @@ import type {
   PositionTimelinePositionChange,
   PositionTimelineRecommendation,
 } from './positionTypes';
+import './positionTimelineItem.css';
 
 interface PositionTimelineItemProps {
   item: TimelineItem;
   /** Актив расчёта позиции: им подписываются стоимость и PnL исторических снимков. */
   settlementAsset: string;
+  presentation?: {
+    expanded: boolean;
+    onToggle: () => void;
+    assessmentEvaluatedAt?: string;
+  };
 }
 
 /**
- * Карточка одного события истории: время, тип и краткий результат, а подробности раскрываются
- * нативным `details`. Показываются только сведения, возвращённые API для этого события.
+ * Событие истории раскрывается кнопкой в карточке обзора или нативным `details` в прежнем виде.
  */
-export function PositionTimelineItem({ item, settlementAsset }: PositionTimelineItemProps) {
+export function PositionTimelineItem({ item, settlementAsset, presentation }: PositionTimelineItemProps) {
   const typeId = useId();
   const summaryId = useId();
+  const detailsId = useId();
+  const type = TIMELINE_TYPE_LABELS[item.type];
+  const summary = timelineItemSummary(item);
+  const timestamp = (
+    <time className="position-timeline-time" dateTime={item.occurredAt}>
+      {formatTimestamp(item.occurredAt)}
+    </time>
+  );
+  const details = (
+    <>
+      {item.type === 'positionChange' && (
+        <PositionChangeDetails
+          change={item.positionChange}
+          settlementAsset={settlementAsset}
+          mode={presentation ? 'changes' : 'snapshots'}
+        />
+      )}
+      {item.type === 'evaluation' && <EvaluationDetails evaluation={item.evaluation} />}
+      {item.type === 'recommendation' && (
+        <RecommendationDetails
+          recommendation={item.recommendation}
+          assessmentEvaluatedAt={presentation ? presentation.assessmentEvaluatedAt ?? null : undefined}
+        />
+      )}
+    </>
+  );
+  const className = `position-timeline-item position-timeline-item-${item.type}`;
 
-  return (
-    <article className={`position-timeline-item position-timeline-item-${item.type}`} aria-labelledby={`${typeId} ${summaryId}`}>
-      <header className="position-timeline-item-header">
-        <span id={typeId} className="position-timeline-type">
-          {TIMELINE_TYPE_LABELS[item.type]}
+  return presentation ? (
+    <article className={`${className} position-timeline-item-preview`} aria-labelledby={`${typeId} ${summaryId}`}>
+      <button
+        type="button"
+        className="position-timeline-item-trigger"
+        aria-controls={detailsId}
+        aria-expanded={presentation.expanded}
+        onClick={presentation.onToggle}
+      >
+        {timestamp}
+        <span className="position-timeline-item-copy">
+          <strong id={summaryId}>{summary}</strong>
+          <span id={typeId} className="position-timeline-type">{type}</span>
         </span>
-        <time className="position-timeline-time" dateTime={item.occurredAt}>
-          {formatTimestamp(item.occurredAt)}
-        </time>
+        <span className="position-timeline-item-chevron" aria-hidden="true">▸</span>
+      </button>
+      <div id={detailsId} className="position-timeline-item-panel" hidden={!presentation.expanded}>
+        {presentation.expanded && details}
+      </div>
+    </article>
+  ) : (
+    <article className={className} aria-labelledby={`${typeId} ${summaryId}`}>
+      <header className="position-timeline-item-header">
+        <span id={typeId} className="position-timeline-type">{type}</span>
+        {timestamp}
       </header>
       <h3 id={summaryId} className="position-timeline-summary">
-        {timelineItemSummary(item)}
+        {summary}
       </h3>
       <details className="position-timeline-details">
         <summary>Подробности</summary>
-        {item.type === 'positionChange' && (
-          <PositionChangeDetails change={item.positionChange} settlementAsset={settlementAsset} />
-        )}
-        {item.type === 'evaluation' && <EvaluationDetails evaluation={item.evaluation} />}
-        {item.type === 'recommendation' && <RecommendationDetails recommendation={item.recommendation} />}
+        {details}
       </details>
     </article>
   );
@@ -86,9 +131,11 @@ function Reasons({ codes, label }: { codes: readonly string[]; label: string }) 
 function PositionChangeDetails({
   change,
   settlementAsset,
+  mode,
 }: {
   change: PositionTimelinePositionChange;
   settlementAsset: string;
+  mode: 'changes' | 'snapshots';
 }) {
   return (
     <div className="position-timeline-body">
@@ -103,21 +150,55 @@ function PositionChangeDetails({
           { label: 'Номер изменения', value: String(change.sequence) },
         ]}
       />
-      <div className="position-timeline-snapshots">
-        <section className="position-timeline-snapshot">
-          <h4 className="evaluation-heading">До</h4>
-          {change.before === null ? (
-            <p className="muted">Предыдущее состояние не сохранено.</p>
-          ) : (
-            <ValueRows rows={snapshotRows(change.before, settlementAsset)} label="Состояние до изменения" />
-          )}
-        </section>
-        <section className="position-timeline-snapshot">
-          <h4 className="evaluation-heading">После</h4>
-          <ValueRows rows={snapshotRows(change.after, settlementAsset)} label="Состояние после изменения" />
-        </section>
-      </div>
+      {mode === 'changes' ? <ChangedValues change={change} settlementAsset={settlementAsset} /> : (
+        <div className="position-timeline-snapshots">
+          <section className="position-timeline-snapshot">
+            <h4 className="evaluation-heading">До</h4>
+            {change.before === null ? (
+              <p className="muted">Предыдущее состояние не сохранено.</p>
+            ) : (
+              <ValueRows rows={snapshotRows(change.before, settlementAsset)} label="Состояние до изменения" />
+            )}
+          </section>
+          <section className="position-timeline-snapshot">
+            <h4 className="evaluation-heading">После</h4>
+            <ValueRows rows={snapshotRows(change.after, settlementAsset)} label="Состояние после изменения" />
+          </section>
+        </div>
+      )}
     </div>
+  );
+}
+
+function ChangedValues({ change, settlementAsset }: { change: PositionTimelinePositionChange; settlementAsset: string }) {
+  if (change.kind === 'new' || change.before === null) {
+    return (
+      <section className="position-timeline-snapshot">
+        {change.kind !== 'new' && <p className="muted">Предыдущее состояние не сохранено.</p>}
+        <h4 className="evaluation-heading">{change.kind === 'new' ? 'Первое сохранённое состояние' : 'После'}</h4>
+        <ValueRows rows={snapshotRows(change.after, settlementAsset)} label="Состояние после изменения" />
+      </section>
+    );
+  }
+
+  const changes = snapshotChanges(change.before, change.after, settlementAsset);
+  if (changes.length === 0) return null;
+
+  return (
+    <table className="position-timeline-changes" aria-label="Изменившиеся параметры позиции">
+      <thead>
+        <tr><th scope="col">Параметр</th><th scope="col">До</th><th scope="col">После</th></tr>
+      </thead>
+      <tbody>
+        {changes.map(({ label, before, after }) => (
+          <tr key={label}>
+            <th scope="row">{label}</th>
+            <td>{before}</td>
+            <td>{after}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -173,7 +254,13 @@ function EvaluationDetails({ evaluation }: { evaluation: PositionTimelineEvaluat
   );
 }
 
-function RecommendationDetails({ recommendation }: { recommendation: PositionTimelineRecommendation }) {
+function RecommendationDetails({
+  recommendation,
+  assessmentEvaluatedAt,
+}: {
+  recommendation: PositionTimelineRecommendation;
+  assessmentEvaluatedAt?: string | null;
+}) {
   return (
     <div className="position-timeline-body">
       <dl className="value-rows">
@@ -209,6 +296,16 @@ function RecommendationDetails({ recommendation }: { recommendation: PositionTim
           <dt>Увеличение позиции</dt>
           <dd>{ADD_DECISION_LABELS[recommendation.addDecision]}</dd>
         </div>
+        {assessmentEvaluatedAt !== undefined && (
+          <div>
+            <dt>Связанная оценка</dt>
+            <dd>
+              {assessmentEvaluatedAt === null
+                ? 'Время связанной оценки недоступно'
+                : <time dateTime={assessmentEvaluatedAt}>{formatTimestamp(assessmentEvaluatedAt)}</time>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Оценка-основание</dt>
           <dd className="position-timeline-identifier" translate="no">

@@ -3,7 +3,7 @@ import type { ChartInterval, MarketCandle, MarketTimeframe, PositionDetails, Pos
 
 export type ChartCandle = CandlestickData<UTCTimestamp>;
 
-export type PriceLevelKind = 'entry' | 'breakEven' | 'stopLoss' | 'takeProfit' | 'liquidation' | 'support' | 'resistance';
+export type PriceLevelKind = 'entry' | 'breakEven' | 'stopLoss' | 'takeProfit' | 'liquidation' | 'support' | 'resistance' | 'lastPrice';
 
 export interface PriceLevel {
   kind: PriceLevelKind;
@@ -21,6 +21,14 @@ const LEVEL_STYLES: Record<PriceLevelKind, { title: string; color: string; dashe
   liquidation: { title: 'Liquidation', color: '#fb923c', dashed: false },
   support: { title: 'Support', color: '#22d3ee', dashed: true },
   resistance: { title: 'Resistance', color: '#facc15', dashed: true },
+  lastPrice: { title: 'Последняя цена', color: '#c5d8f4', dashed: true },
+};
+
+const OPEN_PREVIEW_TITLES: Partial<Record<PriceLevelKind, string>> = {
+  entry: 'Цена входа',
+  stopLoss: 'Stop Loss',
+  takeProfit: 'Take Profit',
+  liquidation: 'Ликвидация',
 };
 
 const TIMEFRAME_BY_INTERVAL: Record<ChartInterval, 'm15' | 'h1' | 'h4' | 'd1'> = {
@@ -58,16 +66,23 @@ export function toChartCandles(items: readonly MarketCandle[]): ChartCandle[] {
 }
 
 /**
- * Уровни позиции и ближайшие support/resistance выбранного timeframe. Отсутствующее значение
- * не изображается; собственных уровней frontend не вычисляет.
+ * В открытой карточке используются уровни сделки и последняя цена рыночного снимка.
+ * На отдельном графике остаются уровни позиции и support/resistance выбранного timeframe.
  */
 export function toPriceLevels(
   position: PositionDetails | null,
   market: PositionMarket | null,
   interval: ChartInterval,
+  presentation?: 'open-preview',
 ): PriceLevel[] {
   const timeframe: MarketTimeframe | null = market === null ? null : market[TIMEFRAME_BY_INTERVAL[interval]];
-  const values: [PriceLevelKind, number | null | undefined][] = [
+  const values: [PriceLevelKind, number | null | undefined][] = presentation === 'open-preview' ? [
+    ['entry', position?.averageEntryPrice],
+    ['stopLoss', position?.stopLoss],
+    ['takeProfit', position?.takeProfit],
+    ['liquidation', position?.liquidationPrice],
+    ['lastPrice', market?.price.lastPrice],
+  ] : [
     ['entry', position?.averageEntryPrice],
     ['breakEven', position?.breakEvenPrice],
     ['stopLoss', position?.stopLoss],
@@ -77,7 +92,10 @@ export function toPriceLevels(
     ['resistance', timeframe?.resistance1],
   ];
 
-  return values.flatMap(([kind, price]) =>
-    typeof price === 'number' && Number.isFinite(price) && price > 0 ? [{ kind, price, ...LEVEL_STYLES[kind] }] : [],
-  );
+  return values.flatMap(([kind, price]) => {
+    if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return [];
+    const style = LEVEL_STYLES[kind];
+    const title = presentation === 'open-preview' ? OPEN_PREVIEW_TITLES[kind] ?? style.title : style.title;
+    return [{ kind, price, ...style, title }];
+  });
 }

@@ -51,6 +51,15 @@ describe('PositionChartData', () => {
     }
   });
 
+  it('показывает цену рыночного снимка в доступной таблице уровней', async () => {
+    render(<PositionChartData {...props} levels={[
+      ...levels,
+      { kind: 'lastPrice', title: 'Последняя цена', price: 104, color: '#c5d8f4', dashed: true },
+    ]} />);
+    await userEvent.setup().click(screen.getByText('Данные графика и ценовые уровни'));
+    expect(screen.getByRole('rowheader', { name: 'Последняя цена' }).nextElementSibling).toHaveTextContent('104,0000000000');
+  });
+
   it('distinguishes loading, unavailable, empty and previous data', async () => {
     const { rerender } = render(<PositionChartData {...props} candles={[]} levels={[]} loading />);
     await userEvent.setup().click(screen.getByText('Данные графика и ценовые уровни'));

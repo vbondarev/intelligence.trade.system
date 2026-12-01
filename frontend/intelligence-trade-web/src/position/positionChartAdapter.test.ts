@@ -101,6 +101,29 @@ describe('toPriceLevels', () => {
     expect(toPriceLevels(positionFixture(), null, '1h').map((level) => level.kind)).not.toContain('support');
   });
 
+  it.each(['15m', '1h', '4h', '1d'] as const)('открытая карточка показывает уровни сделки и цену снимка на интервале %s', (interval) => {
+    const position = positionFixture({ markPrice: 61200 });
+    const market = marketFixture();
+
+    expect(toPriceLevels(position, market, interval, 'open-preview')
+      .map(({ kind, title, price }) => [kind, title, price])).toEqual([
+      ['entry', 'Цена входа', 60000],
+      ['stopLoss', 'Stop Loss', 58000],
+      ['takeProfit', 'Take Profit', 65000],
+      ['liquidation', 'Ликвидация', 50000],
+      ['lastPrice', 'Последняя цена', 61000],
+    ]);
+  });
+
+  it('не заменяет недоступную последнюю цену сохранённой Mark и не создаёт фиктивные уровни', () => {
+    const position = positionFixture({ averageEntryPrice: null, takeProfit: 0, stopLoss: -1, liquidationPrice: null });
+    const market = marketFixture({ price: { ...marketFixture().price, lastPrice: Number.NaN } });
+
+    expect(toPriceLevels(position, market, '1h', 'open-preview')).toEqual([]);
+    expect(toPriceLevels(position, null, '1h', 'open-preview')).toEqual([]);
+    expect(toPriceLevels(null, marketFixture(), '1h', 'open-preview').map(({ kind }) => kind)).toEqual(['lastPrice']);
+  });
+
   it('uses distinct colors for every level kind', () => {
     const levels = toPriceLevels(positionFixture(), marketFixture(), '1h');
 

@@ -48,7 +48,7 @@ test('счёт и первая позиция видны на первом эк�
   await first.getByRole('cell', { name: /\+230/ }).click();
   const preview = page.getByRole('region', { name: 'BTCUSDT', exact: true });
   const close = preview.getByRole('button', { name: 'Закрыть карточку позиции' });
-  await expect(preview.getByRole('heading', { name: 'Оценка и рекомендация' })).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'Рекомендация', exact: true })).toBeVisible();
   expect((await preview.boundingBox())?.x).toBeGreaterThan((await first.boundingBox())!.x);
   await expect(close).not.toBeFocused();
   const selectedColor = await first.evaluate((row) => getComputedStyle(row).backgroundColor);
@@ -84,14 +84,15 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   const ticker = page.getByRole('link', { name: /^XRPUSDT/ });
   await ticker.click();
   const card = page.getByRole('region', { name: 'XRPUSDT', exact: true });
-  await expect(card.getByText('SHORT · 163,2 USDT')).toBeVisible();
-  const metrics = card.getByLabel('Краткие параметры позиции');
-  await expect(metrics.getByText('−8,24 USDT')).toBeVisible();
+  await expect(card.getByText('SHORT', { exact: true })).toBeVisible();
+  const metrics = card.getByRole('region', { name: 'Цена и объём' });
+  await expect(card.getByText('−8,24 USDT')).toBeVisible();
+  await expect(metrics.getByText('163,2 USDT')).toBeVisible();
   await expect(metrics.getByText('0,9485', { exact: true })).toBeVisible();
   await expect(metrics.getByText('0,957', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Оценить позицию' })).toBeVisible();
-  await expect(card.getByRole('region', { name: 'Параметры позиции' })).toBeHidden();
-  await expect(card.getByRole('button', { name: 'История позиции' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(card.getByRole('region', { name: 'Цена и объём' })).toBeVisible();
+  await expect(card.getByRole('tab', { name: 'История' })).toHaveAttribute('aria-selected', 'false');
   await expect(page.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Сводка' })).toContainText(/\$1\s248,57/);
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(13, 17, 24)');
@@ -700,17 +701,25 @@ for (const viewport of viewports) {
     await expect(page.getByRole('heading', { level: 2, name: /^BTCUSDT/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Закрыть карточку позиции' })).not.toBeFocused();
 
-    const details = page.locator('summary').filter({ hasText: 'Рыночные данные и параметры' });
+    const market = page.getByRole('tab', { name: 'Рынок' });
+    const summary = page.getByRole('tab', { name: 'Сводка' });
+    await expect(summary).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('region', { name: 'Цена и объём' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Уровни позиции' })).toBeVisible();
     const chart = page.getByRole('group', { name: /^Свечной график BTCUSDT/ });
     await expect(chart).not.toBeVisible();
-    await details.click();
+    await summary.focus();
+    await summary.press('ArrowRight');
+    await expect(market).toBeFocused();
+    await expect(summary).toHaveAttribute('aria-selected', 'true');
+    await market.press('Enter');
     await expect(chart.locator('canvas').first()).toBeVisible();
     const box = await chart.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThan(200);
     expect(box?.height ?? 0).toBeGreaterThan(200);
     await expect(page.getByRole('heading', { name: 'Рыночный контекст' })).toBeVisible();
-    await expect(page.getByText('Удерживать')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Переоценить' })).toBeEnabled();
+    await expect(page.getByText('Удерживать', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Оценить позицию' })).toBeEnabled();
     await expectNoHorizontalScroll(page);
 
     await page.getByText('Данные графика и ценовые уровни').focus();
@@ -719,23 +728,23 @@ for (const viewport of viewports) {
     await expect(candlesTable.getByRole('row')).toHaveCount(201);
     await expect(page.getByRole('rowheader', { name: 'Цена входа' })).toBeVisible();
 
-    await page.getByRole('button', { name: '4h' }).click();
+    await page.getByRole('button', { name: '4 ч' }).click();
     await expect(page).not.toHaveURL(/interval=4h/);
-    await expect(page.getByRole('group', { name: /интервал 4h$/ })).toBeVisible();
+    await expect(page.getByRole('group', { name: /интервал 4 ч$/ })).toBeVisible();
     await expect(page.getByRole('table', { name: /Свечи BTCUSDT, 4h, UTC/ }).getByRole('row')).toHaveCount(201);
-    await details.click();
+    await summary.click();
     await expect(chart).not.toBeVisible();
-    await details.click();
+    await market.click();
     await expect(chart.locator('canvas').first()).toBeVisible();
-    await expect(page.getByRole('button', { name: '4h' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: '4 ч' })).toHaveAttribute('aria-pressed', 'true');
     await expectNoHorizontalScroll(page);
 
     const history = page.getByRole('region', { name: 'История позиции' });
-    const historyToggle = history.getByRole('button', { name: 'История позиции' });
-    await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+    const historyTab = page.getByRole('tab', { name: 'История' });
+    await expect(historyTab).toHaveAttribute('aria-selected', 'false');
     expect(timelineRequests).toHaveLength(0);
 
-    await historyToggle.click();
+    await historyTab.click();
     const historyList = history.getByRole('list', { name: 'События истории позиции' });
     const historyEvents = historyList.getByRole('article');
     const eventsOfType = (label: string) => historyList.getByRole('article', { name: new RegExp(`^${label}`) });
@@ -747,9 +756,11 @@ for (const viewport of viewports) {
     await expectNoHorizontalScroll(page);
 
     const reduced = eventsOfType('Изменение позиции');
-    await reduced.getByText('Подробности').click();
-    await expect(reduced.getByLabel('Состояние до изменения')).toBeVisible();
-    await expect(reduced.getByLabel('Состояние после изменения')).toBeVisible();
+    await reduced.getByRole('button').click();
+    await expect(reduced.getByRole('columnheader', { name: 'До' })).toBeVisible();
+    await expect(reduced.getByRole('columnheader', { name: 'После' })).toBeVisible();
+    await eventsOfType('Рекомендация').getByRole('button').click();
+    await expect(reduced.getByRole('columnheader', { name: 'До' })).toBeHidden();
     await expectNoHorizontalScroll(page);
 
     await history.getByRole('button', { name: 'Показать ещё' }).click();
@@ -771,9 +782,10 @@ for (const viewport of viewports) {
     expect(timelineRequests.at(-1)?.search).toBe('?pageSize=25');
     await expectNoHorizontalScroll(page);
 
+    await market.click();
     await expect(chart.locator('canvas').first()).toBeVisible();
-    await expect(page.getByText('Удерживать')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Переоценить' })).toBeEnabled();
+    await expect(page.getByText('Удерживать', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Оценить позицию' })).toBeEnabled();
 
     await page.getByRole('button', { name: 'Закрыть карточку позиции' }).click();
     await expect(page.getByRole('link', { name: /^BTCUSDT/ })).toBeFocused();

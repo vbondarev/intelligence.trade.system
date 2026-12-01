@@ -1,3 +1,4 @@
+import { Tabs } from '@mantine/core';
 import { presentError } from '../errors/errorPresentation';
 import { StatusMessage } from '../ui/StatusMessage';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -9,7 +10,9 @@ import { useAuth } from '../auth/authContext';
 import { resourceUnavailable, type ScreenReader } from '../realtime/autoUpdates';
 import { useAutoUpdates, useAutoUpdateState } from '../realtime/autoUpdatesContext';
 import { useRealtimeInvalidation } from '../realtime/useRealtimeInvalidation';
-import { SIDE_LABELS, formatAssetAmount, formatNumber, formatSignedAssetAmount, pnlClassName } from '../portfolio/portfolioFormatting';
+import { SIDE_LABELS, formatAssetAmount, formatNumber, formatSignedAssetAmount, formatTimestamp, pnlClassName } from '../portfolio/portfolioFormatting';
+import type { PositionsView } from '../portfolio/portfolioTypes';
+import { OpenPositionActions, OpenPositionAssessment, OpenPositionSummary } from './OpenPositionPreview';
 import { PositionChart } from './PositionChart';
 import { PositionChartData } from './PositionChartData';
 import { toChartCandles, toPriceLevels, type ChartCandle } from './positionChartAdapter';
@@ -29,6 +32,7 @@ import {
 import {
   CHART_INTERVALS,
   CHART_INTERVAL_LABELS,
+  DEFAULT_CHART_INTERVAL,
   NOT_EVALUABLE_REASON_MESSAGES,
 } from './positionFormatting';
 import { POSITION_SEARCH_PATH, resolveReturnPath } from './positionNavigation';
@@ -42,6 +46,14 @@ import type {
 } from './positionTypes';
 
 const NO_CANDLES: readonly ChartCandle[] = [];
+const OPEN_PREVIEW_INTERVAL_LABELS: Record<ChartInterval, string> = {
+  '15m': '15 мин',
+  '1h': '1 ч',
+  '4h': '4 ч',
+  '1d': '1 д',
+};
+
+type OpenPreviewTab = 'summary' | 'market' | 'history';
 
 const ERROR_MESSAGES = {
   market_data_unavailable: 'Рыночные данные временно недоступны. Повторите попытку позже.',
@@ -96,15 +108,25 @@ interface PositionContentProps {
   onIntervalChange: (interval: ChartInterval) => void;
   requests: PositionEvaluationRequests;
   routeState?: unknown;
-  preview?: { meta: HTMLSpanElement | null; onAccessLost: () => void };
+  preview?: { view: PositionsView; meta: HTMLSpanElement | null; actions: HTMLDivElement | null; onAccessLost: () => void };
 }
 
-export function PositionPreview({ id, requests, onAccessLost, previewMeta }: Pick<PositionContentProps, 'id' | 'requests'> & {
+export function PositionPreview({ id, requests, onAccessLost, previewMeta, previewActions, view }: Pick<PositionContentProps, 'id' | 'requests'> & {
   onAccessLost: () => void;
   previewMeta: HTMLSpanElement | null;
+  previewActions: HTMLDivElement | null;
+  view: PositionsView;
 }) {
-  const [interval, setInterval] = useState<ChartInterval>('1h');
-  return <PositionContent id={id} requests={requests} interval={interval} onIntervalChange={setInterval} preview={{ meta: previewMeta, onAccessLost }} />;
+  const [interval, setInterval] = useState<ChartInterval>(DEFAULT_CHART_INTERVAL);
+  return (
+    <PositionContent
+      id={id}
+      requests={requests}
+      interval={interval}
+      onIntervalChange={setInterval}
+      preview={{ view, meta: previewMeta, actions: previewActions, onAccessLost }}
+    />
+  );
 }
 
 export function PositionContent({ id, interval, onIntervalChange, requests, routeState, preview: previewPresentation }: PositionContentProps) {
@@ -120,6 +142,8 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const evaluationTitleId = useId();
 
   const [hasOpenedDetails, setHasOpenedDetails] = useState(false);
+  const [activeTab, setActiveTab] = useState<OpenPreviewTab>('summary');
+  const [hasOpenedMarket, setHasOpenedMarket] = useState(false);
   const [position, setPosition] = useState<Load<Position> | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [market, setMarket] = useState<Load<PositionMarket> | null>(null);
@@ -397,13 +421,19 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   ], pausedAt, currentEvaluation?.appliedAt);
 
   const positionValue = currentPosition?.value ?? null;
+  const openPreview = previewPresentation?.view === 'current' && positionValue?.trackingState !== 'closed';
+  const chartPresentation = openPreview ? 'open-preview' : undefined;
+  const intervalLabels = openPreview ? OPEN_PREVIEW_INTERVAL_LABELS : CHART_INTERVAL_LABELS;
   const marketValue = currentMarket?.value ?? null;
   const candlesValue = currentCandles?.value ?? null;
   const chartCandles = useMemo(
     () => (candlesValue === null ? NO_CANDLES : toChartCandles(candlesValue.items)),
     [candlesValue],
   );
-  const levels = useMemo(() => toPriceLevels(positionValue, marketValue, interval), [positionValue, marketValue, interval]);
+  const levels = useMemo(
+    () => toPriceLevels(positionValue, marketValue, interval, chartPresentation),
+    [positionValue, marketValue, interval, chartPresentation],
+  );
 
   function handleEvaluate() {
     if (requests.isRunning(id) || confirming || revokedPosition.current === id) return;
@@ -466,6 +496,25 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       {running ? 'Оценка выполняется…' : confirming ? 'Подтверждаем оценку…' : evaluateLabel}
     </button>
   );
+  const evaluationStatus = (
+    <>
+      {running && (
+        <StatusMessage kind="loading" text="Выполняем оценку позиции…" />
+      )}
+      {evaluateNotice?.positionId === id && (openPreview && evaluateNotice.tone === 'success'
+        ? <StatusMessage kind="success" text={evaluateNotice.text} />
+        : <NoticeMessage notice={evaluateNotice} onLogin={login} />)}
+      {(!running || !openPreview) && (currentEvaluation === null || confirming) && (
+        <StatusMessage kind="loading" text="Загружаем оценку…" />
+      )}
+      {currentEvaluation?.error && !confirming && <NoticeMessage notice={currentEvaluation.error} onLogin={login} onRetry={() => evaluationRead.current?.refresh()} />}
+      {evaluationKnownEmpty && !running && !confirming && (
+        <StatusMessage kind="empty" text={openPreview
+          ? 'Оценка ещё не проводилась'
+          : 'Оценка ещё не выполнялась. Запустите её кнопкой «Оценить позицию».'} />
+      )}
+    </>
+  );
   const evaluationPanel = (
     <section className="panel evaluation-panel" aria-labelledby={evaluationTitleId}>
       <header className="evaluation-header">
@@ -474,17 +523,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         </SectionHeading>
         {!preview && evaluationButton}
       </header>
-      {running && (
-        <StatusMessage kind="loading" text="Выполняем оценку позиции…" />
-      )}
-        {evaluateNotice?.positionId === id && <NoticeMessage notice={evaluateNotice} onLogin={login} />}
-      {(currentEvaluation === null || confirming) && (
-        <StatusMessage kind="loading" text="Загружаем оценку…" />
-      )}
-      {currentEvaluation?.error && !confirming && <NoticeMessage notice={currentEvaluation.error} onLogin={login} onRetry={() => evaluationRead.current?.refresh()} />}
-        {evaluationKnownEmpty && !running && !confirming && (
-        <StatusMessage kind="empty" text="Оценка ещё не выполнялась. Запустите её кнопкой «Оценить позицию»." />
-      )}
+      {evaluationStatus}
       {evaluationValue !== null && (
         <>
           <PositionEvaluation
@@ -499,14 +538,12 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
     </section>
   );
 
-  const details = (
+  const marketDetails = (
     <>
-      {positionValue !== null && <PositionDetails position={positionValue} heading={SectionHeading} />}
-
       <section className="panel chart-panel" aria-labelledby={chartTitleId}>
         <header className="chart-header">
           <SectionHeading id={chartTitleId} className="section-title">
-            График
+            {openPreview ? 'График позиции' : 'График'}
           </SectionHeading>
           <div className="segmented" role="group" aria-label="Интервал графика">
             {CHART_INTERVALS.map((option) => (
@@ -517,7 +554,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
                 aria-pressed={option === interval}
                 onClick={() => onIntervalChange(option)}
               >
-                {CHART_INTERVAL_LABELS[option]}
+                {intervalLabels[option]}
               </button>
             ))}
           </div>
@@ -527,14 +564,15 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         )}
         {currentCandles?.error && <NoticeMessage notice={currentCandles.error} onLogin={login} onRetry={() => candlesRead.current?.refresh()} />}
         {currentCandles?.value && chartCandles.length === 0 && (
-          <p className="muted">Свечей для интервала {CHART_INTERVAL_LABELS[interval]} нет.</p>
+          <p className="muted">Свечей для интервала {intervalLabels[interval]} нет.</p>
         )}
-        {(!preview || hasOpenedDetails) && (
+        {(openPreview ? hasOpenedMarket : !preview || hasOpenedDetails) && (
           <PositionChart
             candles={chartCandles}
             levels={levels}
             dataKey={candlesKey}
-            label={`Свечной график ${symbol ?? 'позиции'}, интервал ${CHART_INTERVAL_LABELS[interval]}`}
+            label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
+            presentation={chartPresentation}
           />
         )}
         <PositionChartData
@@ -562,6 +600,76 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   );
 
   const meta = previewPresentation?.meta;
+  const actions = previewPresentation?.actions;
+  const details = (
+    <>
+      {positionValue !== null && <PositionDetails position={positionValue} heading={SectionHeading} />}
+      {marketDetails}
+    </>
+  );
+  const timeline = positionValue && (
+    <PositionTimeline
+      key={id}
+      positionId={id}
+      settlementAsset={positionValue.settlementAsset}
+      onLogin={login}
+      captureSessionRead={captureSessionRead}
+      isPositionAccessible={isPositionAccessible}
+      isPositionRevoked={isPositionRevoked}
+      heading={SectionHeading}
+      presentation={openPreview ? { active: activeTab === 'history', latestAssessment: evaluationValue?.assessment } : undefined}
+    />
+  );
+
+  if (openPreview) {
+    return (
+      <section className={`${className} open-position-preview`}>
+        {meta && positionValue && createPortal((
+          <span className="open-position-observed">
+            <strong>{SIDE_LABELS[positionValue.side]}</strong>
+            <span>Данные позиции <time dateTime={positionValue.lastObservedAt}>{formatTimestamp(positionValue.lastObservedAt)}</time></span>
+          </span>
+        ), meta)}
+        {actions && createPortal(
+          <OpenPositionActions position={positionValue} busy={running || confirming} onEvaluate={handleEvaluate} />,
+          actions,
+        )}
+        {currentPosition === null && <StatusMessage kind="loading" text="Загружаем позицию…" />}
+        {currentPosition?.error && (
+          <NoticeMessage notice={currentPosition.error} onLogin={login} onRetry={() => positionRead.current?.refresh()} />
+        )}
+        <OpenPositionAssessment evaluation={evaluationValue} marketCapturedAt={marketValue?.capturedAt ?? null} now={now}>
+          {evaluationStatus}
+        </OpenPositionAssessment>
+        <Tabs
+          className="open-position-tabs"
+          value={activeTab}
+          activateTabWithKeyboard={false}
+          keepMounted
+          keepMountedMode="display-none"
+          onChange={(tab) => {
+            if (tab !== 'summary' && tab !== 'market' && tab !== 'history') return;
+            setActiveTab(tab);
+            if (tab === 'market') setHasOpenedMarket(true);
+          }}
+        >
+          <Tabs.List aria-label="Разделы позиции">
+            <Tabs.Tab value="summary">Сводка</Tabs.Tab>
+            <Tabs.Tab value="market">Рынок</Tabs.Tab>
+            <Tabs.Tab value="history">История</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="summary">
+            {positionValue && <OpenPositionSummary position={positionValue} />}
+          </Tabs.Panel>
+          <Tabs.Panel value="market">
+            <div className="position-preview-details">{marketDetails}</div>
+          </Tabs.Panel>
+          <Tabs.Panel value="history">{timeline}</Tabs.Panel>
+        </Tabs>
+      </section>
+    );
+  }
+
   return (
     <section className={className} aria-labelledby={preview ? undefined : titleId}>
       {backLink}
@@ -614,18 +722,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         </>
       )}
 
-      {positionValue !== null && (
-        <PositionTimeline
-          key={id}
-          positionId={id}
-          settlementAsset={positionValue.settlementAsset}
-          onLogin={login}
-          captureSessionRead={captureSessionRead}
-          isPositionAccessible={isPositionAccessible}
-          isPositionRevoked={isPositionRevoked}
-          heading={SectionHeading}
-        />
-      )}
+      {timeline}
     </section>
   );
 }

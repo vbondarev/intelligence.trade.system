@@ -28,7 +28,7 @@ test('точные малые цены прокручиваются внутри
   }));
   const market = marketFixture({ positionId: 'btc' });
   await page.route('**/bff/me/positions/btc/market', (route) => route.fulfill({
-    json: { ...market, h1: { ...market.h1, support1: null, resistance1: null } },
+    json: { ...market, price: { ...market.price, lastPrice: 3e-20 }, h1: { ...market.h1, support1: null, resistance1: null } },
   }));
   await page.route('**/bff/me/positions/btc/candles?*', (route) => route.fulfill({
     json: candlesFixture('1h', [{
@@ -37,7 +37,7 @@ test('точные малые цены прокручиваются внутри
   }));
   await loginThroughLanding(page);
   await page.getByRole('link', { name: /^BTCUSDT/ }).click();
-  await page.locator('summary').filter({ hasText: 'Рыночные данные и параметры' }).click();
+  await page.getByRole('tab', { name: 'Рынок' }).click();
   await page.getByText('Данные графика и ценовые уровни', { exact: true }).click();
   const region = page.getByRole('region', { name: 'Таблица свечей' });
   const cells = region.getByRole('cell');
@@ -48,7 +48,7 @@ test('точные малые цены прокручиваются внутри
   await expect(stopLoss).toHaveText(stopLossPrice);
   await expect.poll(() => page.evaluate((label) => {
     const { chartPricePaints } = window as unknown as { chartPricePaints: Map<string, boolean> };
-    return { painted: chartPricePaints.has('SL'), fits: chartPricePaints.get(label) };
+    return { painted: chartPricePaints.has('Stop Loss'), fits: chartPricePaints.get(label) };
   }, stopLossPrice)).toEqual({ painted: true, fits: true });
   await region.focus();
   await region.press('ArrowRight');
