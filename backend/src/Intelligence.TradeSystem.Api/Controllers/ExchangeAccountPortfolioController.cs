@@ -14,6 +14,7 @@ namespace Intelligence.TradeSystem.Api.Controllers;
 [Authorize(Policy = "TradeUser")]
 public sealed class ExchangeAccountPortfolioController(
     PortfolioReadService portfolioReadService,
+    PositionReadService positionReadService,
     ICurrentUserContext currentUserContext) : ControllerBase
 {
     [HttpGet("{id}/portfolio")]
@@ -45,6 +46,32 @@ public sealed class ExchangeAccountPortfolioController(
         return result.Summary is null
             ? NoContent()
             : Ok(PortfolioMapper.ToResponse(result.Summary));
+    }
+
+    [HttpGet("{id}/position-counts")]
+    [ProducesResponseType(typeof(PositionCountsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PositionCountsResponse>> GetPositionCounts(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        if (id == Guid.Empty)
+        {
+            return BadRequestProblem("The exchange account id must be a non-empty GUID.");
+        }
+
+        var counts = await positionReadService
+            .GetCountsByAccountAsync(currentUserContext.UserId, ExchangeAccountId.FromGuid(id), cancellationToken)
+            .ConfigureAwait(false);
+        if (counts is null)
+        {
+            return NotFoundProblem();
+        }
+
+        return Ok(new PositionCountsResponse(counts.CurrentPositionCount, counts.ClosedPositionCount));
     }
 
     private BadRequestObjectResult BadRequestProblem(string detail) =>

@@ -22,6 +22,7 @@ public sealed class TestAuthenticationHandler(
 {
     public const string SchemeName = "Test";
     public const string UserIdHeader = "X-Test-User-Id";
+    public const string ScopeHeader = "X-Test-Scope";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -35,7 +36,8 @@ public sealed class TestAuthenticationHandler(
         {
             new Claim(TradeAuthorization.SubjectClaim, userId.ToString()),
             new Claim(TradeAuthorization.PrincipalTypeClaim, TradeAuthorization.UserPrincipalType),
-            new Claim(TradeAuthorization.ScopeClaim, "trade.api"),
+            new Claim(TradeAuthorization.ScopeClaim,
+                Request.Headers.TryGetValue(ScopeHeader, out var scope) ? scope.ToString() : "trade.api"),
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         var principal = new ClaimsPrincipal(identity);

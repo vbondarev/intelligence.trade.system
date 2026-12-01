@@ -25,6 +25,7 @@ public sealed class V1OpenApiContractTests : IClassFixture<ApiWebApplicationFact
             ["DELETE /api/v1/me/exchange-accounts/{id}"] = "disconnectExchangeAccount",
             ["POST /api/v1/exchange-accounts/{id}/sync"] = "syncExchangeAccount",
             ["GET /api/v1/exchange-accounts/{id}/portfolio"] = "getExchangeAccountPortfolio",
+            ["GET /api/v1/exchange-accounts/{id}/position-counts"] = "getExchangeAccountPositionCounts",
             ["GET /api/v1/positions"] = "listPositions",
             ["GET /api/v1/positions/{id}"] = "getPosition",
             ["GET /api/v1/positions/{id}/market"] = "getPositionMarket",
@@ -46,6 +47,7 @@ public sealed class V1OpenApiContractTests : IClassFixture<ApiWebApplicationFact
             ["syncExchangeAccount"] = ["200", "400", "401", "403", "404", "409", "503"],
             ["disconnectExchangeAccount"] = ["204", "400", "401", "403", "404", "409"],
             ["getExchangeAccountPortfolio"] = ["200", "204", "400", "401", "403", "404"],
+            ["getExchangeAccountPositionCounts"] = ["200", "400", "401", "403", "404"],
             ["listPositions"] = ["200", "400", "401", "403"],
             ["getPosition"] = ["200", "400", "401", "403", "404"],
             ["getPositionMarket"] = ["200", "400", "401", "403", "404", "503"],
@@ -121,6 +123,26 @@ public sealed class V1OpenApiContractTests : IClassFixture<ApiWebApplicationFact
                 .GetProperty(marketOperation.Item2)
                 .TryGetProperty("security", out _)
                 .Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task V1_position_counts_schema_requires_two_non_negative_integers()
+    {
+        using var document = await GetDocumentAsync();
+        var schema = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("PositionCountsResponse");
+        string[] names = ["currentPositionCount", "closedPositionCount"];
+        schema.GetProperty("required").EnumerateArray().Select(x => x.GetString())
+            .Should().BeEquivalentTo(names);
+
+        var properties = schema.GetProperty("properties");
+        properties.EnumerateObject().Select(x => x.Name).Should().BeEquivalentTo(names);
+        foreach (var name in names)
+        {
+            var counter = properties.GetProperty(name);
+            counter.GetProperty("type").GetString().Should().Be("integer");
+            counter.GetProperty("minimum").GetInt32().Should().Be(0);
         }
     }
 

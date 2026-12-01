@@ -105,6 +105,72 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   await testInfo.attach('Обзор XRPUSDT 1707×842', { path, contentType: 'image/png' });
 });
 
+test('фильтры открываются поверх списка, а счётчики вкладок показывают общие числа', async ({ page, isMobile }, testInfo) => {
+  const width = isMobile ? 320 : 1440;
+  const height = isMobile ? 568 : 900;
+  await page.setViewportSize({ width, height });
+  await mockBusinessData(page);
+  await mockPositionPage(page);
+  await loginThroughLanding(page);
+
+  const open = page.getByRole('button', { name: 'Открытые 3', exact: true });
+  const closed = page.getByRole('button', { name: 'Закрытые 2', exact: true });
+  const btc = page.getByRole('row', { name: /^BTCUSDT/ });
+  await expect(btc.locator('.overview-position-side')).toHaveText('LONG');
+  await expect(btc.locator('.overview-position-side')).toHaveCSS('text-transform', 'none');
+  await expect(open).toHaveAttribute('aria-pressed', 'true');
+  await expect(closed).toHaveAttribute('aria-pressed', 'false');
+  if (!isMobile) await btc.getByRole('link').click();
+
+  const listing = page.locator('.positions-section table').first();
+  const card = page.getByRole('region', { name: 'BTCUSDT', exact: true });
+  const toggle = page.getByRole('button', { name: /^Фильтры(?: \(\d+\))?$/ });
+  await toggle.scrollIntoViewIfNeeded();
+  const beforeTable = (await listing.boundingBox())!;
+  const beforeCard = isMobile ? null : await card.boundingBox();
+  const overlay = page.getByRole('region', { name: 'Фильтры', exact: true });
+  await toggle.click();
+  await expect(overlay).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(async () => {
+    const bounds = (await overlay.boundingBox())!;
+    return bounds.x >= -0.5 && bounds.y >= -0.5 && bounds.x + bounds.width <= width + 0.5 && bounds.y + bounds.height <= height + 0.5;
+  }).toBe(true);
+  const afterTable = (await listing.boundingBox())!;
+  expect(Math.abs(afterTable.y - beforeTable.y)).toBeLessThan(1);
+  if (beforeCard) expect(Math.abs((await card.boundingBox())!.y - beforeCard.y)).toBeLessThan(1);
+  await expectNoHorizontalScroll(page);
+  await toggle.focus();
+  await page.keyboard.press('Escape');
+  await expect(overlay).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  const search = page.getByLabel('Символ', { exact: true });
+  await search.fill('BTCUSDT');
+  await page.getByRole('button', { name: 'Найти', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]symbol=BTCUSDT/);
+  await toggle.click();
+  await overlay.getByLabel('Направление').selectOption('long');
+  await expect(page).toHaveURL(/[?&]side=long/);
+  await expect(toggle).toHaveText('Фильтры (1)');
+  await overlay.getByLabel('Состояние', { exact: true }).selectOption('active');
+  await expect(page).toHaveURL(/[?&]state=active/);
+  await expect(toggle).toHaveText('Фильтры (2)');
+  await expect(open).toBeVisible();
+  await expect(closed).toBeVisible();
+  await testInfo.attach('Фильтры и оба счётчика', { body: await page.screenshot(), contentType: 'image/png' });
+  await overlay.getByRole('button', { name: 'Сбросить', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]symbol=BTCUSDT/);
+  await expect(page).not.toHaveURL(/[?&](side|state)=/);
+  await expect(toggle).toHaveText('Фильтры');
+  if (isMobile) await page.touchscreen.tap(4, 20);
+  else await page.mouse.click(4, 20);
+  await expect(overlay).toBeHidden();
+  await closed.click();
+  await expect(closed).toHaveAttribute('aria-pressed', 'true');
+  await expect(open).toHaveAttribute('aria-pressed', 'false');
+});
+
 for (const scenario of [
   { status: 'current', label: 'Данные актуальны', detail: /^Актуально · сверка:/ },
   { status: 'limited', label: 'Есть ограничения', detail: /^Частично · расчёт:/ },
@@ -123,8 +189,11 @@ for (const scenario of [
     const heading = disclosure.getByRole('heading', { name: 'Состояние данных' });
     await expect(status).toHaveText(scenario.label);
     await expect(heading).toBeHidden();
-    const statusBox = (await status.boundingBox())!;
-    const pauseBox = (await pause.boundingBox())!;
+    await expect(pause).toBeVisible();
+    const { statusBox, pauseBox } = await status.evaluate((summary) => {
+      const button = document.querySelector('.overview-auto-update-action button')!;
+      return { statusBox: summary.getBoundingClientRect().toJSON(), pauseBox: button.getBoundingClientRect().toJSON() };
+    });
     expect(pauseBox.x).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
     expect(Math.abs(statusBox.y + statusBox.height / 2 - pauseBox.y - pauseBox.height / 2)).toBeLessThan(2);
     await expectNoHorizontalScroll(page);
@@ -167,6 +236,19 @@ for (const scenario of [
     await expect(heading).toBeHidden();
     await resume.click();
     await expect(pause).toBeVisible();
+    await expect(heading).toBeHidden();
+
+    if (isMobile) {
+      await status.tap();
+    } else {
+      await status.press('Enter');
+    }
+    await expect(heading).toBeVisible();
+    if (isMobile) {
+      await page.touchscreen.tap(5, 5);
+    } else {
+      await page.mouse.click(5, 5);
+    }
     await expect(heading).toBeHidden();
 
     if (isMobile) {
@@ -273,7 +355,7 @@ test.describe('выбранная закрытая позиция', () => {
     }));
     await page.route('**/bff/me/positions/closed-long/evaluation', (route) => route.fulfill({ status: 204 }));
     await loginThroughLanding(page);
-    await page.getByRole('button', { name: 'Закрытые', exact: true }).click();
+    await page.getByRole('button', { name: 'Закрытые 2', exact: true }).click();
     const selected = page.getByRole('row', { name: /^XRPUSDT/ });
     const other = page.getByRole('row', { name: /^ADAUSDT/ });
     const ticker = selected.getByRole('link');
@@ -292,7 +374,7 @@ test.describe('выбранная закрытая позиция', () => {
       const { left, top, width, height } = word.getBoundingClientRect();
       return width > 0 && height > 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
     })).toBe(true);
-    await expect(selected.getByText('Закрыта', { exact: true })).toBeVisible();
+    await expect(selected.getByText('Закрыта', { exact: true })).toHaveCount(0);
     await expect(ticker).toHaveAttribute('aria-current', 'true');
     const selectedColor = await selected.evaluate((row) => getComputedStyle(row).backgroundColor);
     await other.hover();
@@ -502,10 +584,12 @@ test('узкий обзор возвращает прокрученный спи
   } }));
   await loginThroughLanding(page);
   await expect(page).toHaveURL(/\/app\?account=/);
-  await page.locator('summary').filter({ hasText: 'Фильтры' }).click();
+  const filters = page.getByRole('button', { name: /^Фильтры/ });
+  await filters.click();
   await page.getByLabel('Направление').selectOption('long');
   await expect(page).toHaveURL(/[?&]side=long/);
   await expect(page.getByLabel('Направление')).toHaveValue('long');
+  await filters.click();
   const ticker = page.getByRole('link', { name: /^BTCUSDT/ });
   const row = page.getByRole('row', { name: /^BTCUSDT/ });
   await row.scrollIntoViewIfNeeded();
@@ -520,7 +604,7 @@ test('узкий обзор возвращает прокрученный спи
   await close.click();
   await expect(ticker).toBeFocused();
   await expect(page).toHaveURL(/[?&]side=long/);
-  await expect(page.getByLabel('Направление')).toHaveValue('long');
+  await expect(filters).toHaveText('Фильтры (1)');
   await expect.poll(async () => Math.abs((await row.boundingBox())!.y - top)).toBeLessThanOrEqual(2);
   await expectNoHorizontalScroll(page);
 });
@@ -574,14 +658,14 @@ for (const viewport of viewports) {
     await page.locator('.overview-account summary').click();
     await expectNoHorizontalScroll(page);
 
-    await page.locator('summary').filter({ hasText: 'Фильтры' }).click();
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page.getByLabel('Направление').selectOption('short');
     await expect(page).toHaveURL(/side=short/);
     await expect(page.getByRole('row', { name: /^SOLUSDT/ })).toBeVisible();
     await expect(page.getByRole('row', { name: /^BTCUSDT/ })).toHaveCount(0);
     await expectNoHorizontalScroll(page);
 
-    await page.getByRole('button', { name: 'Закрытые' }).click();
+    await page.getByRole('button', { name: 'Закрытые 2', exact: true }).click();
     await expect(page).toHaveURL(/view=closed/);
     await expect(page).toHaveURL(/side=short/);
     await expect(page).not.toHaveURL(/[?&]state=/);

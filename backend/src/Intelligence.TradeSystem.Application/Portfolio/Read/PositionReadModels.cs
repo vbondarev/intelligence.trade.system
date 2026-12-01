@@ -13,6 +13,14 @@ public sealed record PositionReadQuery(
     int PageSize,
     PositionReadCursor? Cursor)
 {
+    public static IReadOnlyCollection<PositionTrackingState> CurrentTrackingStates { get; } =
+        Array.AsReadOnly(new[]
+        {
+            PositionTrackingState.Active,
+            PositionTrackingState.Unknown,
+            PositionTrackingState.Stale,
+        });
+
     public static PositionReadQuery Create(
         ExchangeAccountId? exchangeAccountId,
         PositionTrackingState? trackingState,
@@ -21,14 +29,7 @@ public sealed record PositionReadQuery(
         int pageSize,
         PositionReadCursor? cursor)
     {
-        var trackingStates = trackingState is null
-            ? new[]
-            {
-                PositionTrackingState.Active,
-                PositionTrackingState.Unknown,
-                PositionTrackingState.Stale,
-            }
-            : [trackingState.Value];
+        var trackingStates = trackingState is null ? CurrentTrackingStates : [trackingState.Value];
 
         return new PositionReadQuery(
             exchangeAccountId,
@@ -39,6 +40,8 @@ public sealed record PositionReadQuery(
             cursor);
     }
 }
+
+public sealed record PositionReadCounts(int CurrentPositionCount, int ClosedPositionCount);
 
 public readonly record struct PositionReadCursor(
     DateTimeOffset FirstDetectedAt,

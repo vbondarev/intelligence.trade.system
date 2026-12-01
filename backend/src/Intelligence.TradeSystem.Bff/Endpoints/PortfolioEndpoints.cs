@@ -27,6 +27,17 @@ internal static class PortfolioEndpoints
                 (token, ct) => apiClient.GetAsync(id, token, ct),
                 cancellationToken));
 
+        group.MapGet("/{id:guid}/position-counts", (
+                Guid id,
+                HttpContext httpContext,
+                AuthenticatedApiForwarder forwarder,
+                PortfolioApiClient apiClient,
+                CancellationToken cancellationToken) =>
+            forwarder.ForwardAsync(
+                httpContext,
+                (token, ct) => apiClient.GetPositionCountsAsync(id, token, ct),
+                cancellationToken));
+
         group.MapPost("/{id:guid}/sync", (
                 Guid id,
                 HttpContext httpContext,

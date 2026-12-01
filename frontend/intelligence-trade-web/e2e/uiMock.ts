@@ -42,6 +42,8 @@ export function position(id: string, symbol: string, side: 'long' | 'short', set
 // изолированы mock BFF responses на уровне браузера; реальные границы BFF, API и PostgreSQL
 // покрыты отдельными tests.
 export async function mockBusinessData(page: Page) {
+  await page.route(`**/bff/me/exchange-accounts/${MAIN_ID}/position-counts`, (route) =>
+    route.fulfill({ json: { currentPositionCount: 3, closedPositionCount: 2 } }));
   await page.route('**/bff/me/exchange-accounts', async (route) => {
     if (route.request().method() !== 'GET') {
       await route.abort();
@@ -173,6 +175,8 @@ export async function mockOverviewDesign(page: Page, status: 'current' | 'limite
     position('eth', 'ETHUSDT', 'long', 'USDT', { averageEntryPrice: 2810.20, markPrice: 2827.40, positionValue: 188.30, unrealizedPnl: 2.70 }),
     position('sol', 'SOLUSDT', 'short', 'USDT', { averageEntryPrice: 142.20, markPrice: 145.10, positionValue: 72.30, unrealizedPnl: -7.10 }),
   ];
+  await page.route(`**/bff/me/exchange-accounts/${MAIN_ID}/position-counts`, (route) =>
+    route.fulfill({ json: { currentPositionCount: rows.length, closedPositionCount: 0 } }));
   await page.route('**/bff/me/exchange-accounts', (route) => route.fulfill({ json: {
     items: [{ id: MAIN_ID, displayName: 'BYBIT / USDT', exchange: 'bybit', connectionStatus: status === 'offline' ? 'unavailable' : 'connected',
       capabilities: ['readBalance', 'readPositions'], lastSyncedAt: '2026-10-06T10:00:00Z' }],

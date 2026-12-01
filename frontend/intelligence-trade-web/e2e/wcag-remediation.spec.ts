@@ -122,16 +122,18 @@ test('canvas рисует контрастные ценовые подписи, 
   await mockPositionPage(page);
   await loginThroughLanding(page);
   const selected = page.getByRole('button', { name: 'Открытые 3' });
-  const unselected = page.getByRole('button', { name: 'Закрытые', exact: true });
-  const marker = (element: Element) => getComputedStyle(element, '::after').borderBlockEndWidth;
+  const unselected = page.getByRole('button', { name: 'Закрытые 2', exact: true });
   await expect(selected).toHaveAttribute('aria-pressed', 'true');
-  expect(await selected.evaluate(marker)).toBe('3px');
-  expect(await unselected.evaluate(marker)).toBe('0px');
+  await expect(unselected).toHaveAttribute('aria-pressed', 'false');
+  await expect(selected).toHaveCSS('border-top-width', '1px');
+  expect(await selected.evaluate((element) => getComputedStyle(element, '::after').content)).toBe('none');
+  expect(await unselected.evaluate((element) => getComputedStyle(element).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
   await selected.focus();
-  expect(await selected.evaluate(marker)).toBe('3px');
+  await expect(selected).toBeFocused();
+  await expect(selected).toHaveCSS('outline-style', 'solid');
   const states = await selected.evaluate((element) => {
     const style = getComputedStyle(element);
-    return [getComputedStyle(element, '::after').borderBlockEndColor, style.backgroundColor];
+    return [style.borderTopColor, style.backgroundColor];
   });
   expect(contrast(states[0], states[1])).toBeGreaterThanOrEqual(3);
   const initialViewport = page.viewportSize()!;

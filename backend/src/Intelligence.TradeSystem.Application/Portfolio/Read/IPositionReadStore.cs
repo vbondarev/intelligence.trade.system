@@ -4,6 +4,11 @@ namespace Intelligence.TradeSystem.Application.Portfolio.Read;
 
 public interface IPositionReadStore
 {
+    Task<PositionReadCounts?> GetCountsByAccountAsync(
+        UserId userId,
+        ExchangeAccountId exchangeAccountId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<PositionMarketValuationInput>> GetMarketValuationInputsByAccountAsync(
         UserId userId,
         ExchangeAccountId exchangeAccountId,

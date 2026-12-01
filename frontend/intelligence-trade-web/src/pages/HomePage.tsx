@@ -29,6 +29,8 @@ import type {
 } from '../portfolio/portfolioTypes';
 import { PortfolioSummary } from '../portfolio/PortfolioSummary';
 import { PositionsSection } from '../portfolio/PositionsSection';
+import { useOverviewPanelPlacement } from '../portfolio/useOverviewPanelPlacement';
+import { usePositionCounts } from '../portfolio/usePositionCounts';
 import { usePositionEvaluationRequests } from '../position/usePositionEvaluationRequests';
 
 const CONNECTIONS_PATH = '/app/settings/connections';
@@ -158,6 +160,7 @@ export function HomePage() {
   const previewTitleId = useId();
   const opening = useRef(0);
   const accountDisclosure = useRef<HTMLDetailsElement>(null);
+  const overviewControls = useRef<HTMLDivElement>(null);
   const tabbingThroughOverviewControls = useRef(false);
   const previewClose = useRef<HTMLButtonElement>(null);
   const [previewMeta, setPreviewMeta] = useState<HTMLSpanElement | null>(null);
@@ -184,6 +187,7 @@ export function HomePage() {
   const filters = readFilters(searchParams);
   const selectedAccount = accounts === null ? null : chooseAccount(accounts.items, urlAccountId);
   const selectedId = selectedAccount?.id ?? null;
+  const positionCounts = usePositionCounts(selectedId, reloadToken);
   const queryKey = selectedId === null ? null : JSON.stringify(toQuery(selectedId, filters));
   const activePreview = selection?.context === queryKey ? selection : null;
   if (selection && !activePreview) setSelection(null);
@@ -220,6 +224,19 @@ export function HomePage() {
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (selectedId === null) return;
+    function closeAccountDetails(event: MouseEvent) {
+      const disclosure = accountDisclosure.current;
+      const controls = overviewControls.current;
+      if (disclosure?.open && controls && !event.composedPath().includes(controls)) {
+        disclosure.open = false;
+      }
+    }
+    document.addEventListener('click', closeAccountDetails, true);
+    return () => document.removeEventListener('click', closeAccountDetails, true);
   }, [selectedId]);
 
   // Каждое чтение делает предыдущие устаревшими: поздний ответ не перезаписывает более новый state.
@@ -603,6 +620,12 @@ export function HomePage() {
   const handleSideChange = (side: PositionSide | null) =>
     updateParams((params) => (side === null ? params.delete('side') : params.set('side', side)));
 
+  const handleResetFilters = () =>
+    updateParams((params) => {
+      params.delete('state');
+      params.delete('side');
+    });
+
   const handleSymbolChange = (symbol: string | null) =>
     updateParams((params) => (symbol === null ? params.delete('symbol') : params.set('symbol', symbol)));
 
@@ -640,6 +663,7 @@ export function HomePage() {
         </div>
         <div
           className="overview-controls"
+          ref={overviewControls}
           onKeyDown={(event) => {
             tabbingThroughOverviewControls.current = event.key === 'Tab';
           }}
@@ -718,7 +742,7 @@ export function HomePage() {
                 filters={filters}
                 accountName={selectedAccount.displayName}
                 activePositionId={activePreview?.positionId}
-                currentPositionCount={currentPortfolio?.portfolio?.currentPositionCount}
+                positionCounts={positionCounts}
                 headingRef={positionsHeading}
                 previewId={previewId}
                 onOpenPosition={openPosition}
@@ -738,6 +762,7 @@ export function HomePage() {
                 onViewChange={handleViewChange}
                 onStateChange={handleStateChange}
                 onSideChange={handleSideChange}
+                onResetFilters={handleResetFilters}
                 onSymbolChange={handleSymbolChange}
                 onLoadMore={() => handleLoadMore()}
               />
@@ -837,51 +862,7 @@ function SelectedAccountPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    const controls = panel?.offsetParent;
-    if (!open || !panel || !(controls instanceof HTMLElement)) return;
-
-    const viewport = window.visualViewport;
-    const positionPanel = () => {
-      const { top, bottom } = controls.getBoundingClientRect();
-      const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportHeight = viewport?.height ?? document.documentElement.clientHeight;
-      const roomBelow = Math.max(0, viewportTop + viewportHeight - bottom);
-      const roomAbove = Math.max(0, top - viewportTop);
-      const placeAbove = roomAbove > roomBelow && panel.scrollHeight > roomBelow;
-
-      panel.dataset.placement = placeAbove ? 'above' : 'below';
-      panel.style.setProperty('--overview-account-room', `${placeAbove ? roomAbove : roomBelow}px`);
-    };
-
-    let frame: number | null = null;
-    const schedulePosition = () => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        positionPanel();
-      });
-    };
-    const observer = new ResizeObserver(schedulePosition);
-
-    positionPanel();
-    observer.observe(controls);
-    const main = controls.closest('main');
-    if (main) observer.observe(main);
-    window.addEventListener('resize', schedulePosition);
-    window.addEventListener('scroll', schedulePosition, { passive: true });
-    viewport?.addEventListener('resize', schedulePosition);
-    viewport?.addEventListener('scroll', schedulePosition);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', schedulePosition);
-      window.removeEventListener('scroll', schedulePosition);
-      viewport?.removeEventListener('resize', schedulePosition);
-      viewport?.removeEventListener('scroll', schedulePosition);
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
-  }, [open]);
+  useOverviewPanelPlacement(open, panelRef);
 
   return (
     <details className="overview-account" ref={ref} onToggle={(event) => setOpen(event.currentTarget.open)}>

@@ -1,10 +1,11 @@
 import { StatusMessage } from '../ui/StatusMessage';
-import { useId, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { MarketValuationDetails } from '../freshness/FreshnessDetails';
 import { positionPagePath, type PositionPageState } from '../position/positionNavigation';
 import type {
   CurrentTrackingState,
+  PositionCounts,
   PositionFilters,
   PositionListItem,
   PositionSide,
@@ -20,6 +21,7 @@ import {
   formatTimestamp,
   pnlClassName,
 } from './portfolioFormatting';
+import { useOverviewPanelPlacement } from './useOverviewPanelPlacement';
 
 const STATE_OPTIONS: readonly { value: CurrentTrackingState | ''; label: string }[] = [
   { value: '', label: 'Все' },
@@ -30,8 +32,8 @@ const STATE_OPTIONS: readonly { value: CurrentTrackingState | ''; label: string 
 
 const SIDE_OPTIONS: readonly { value: PositionSide | ''; label: string }[] = [
   { value: '', label: 'Все' },
-  { value: 'long', label: 'Long' },
-  { value: 'short', label: 'Short' },
+  { value: 'long', label: SIDE_LABELS.long },
+  { value: 'short', label: SIDE_LABELS.short },
 ];
 
 export interface PositionsListState {
@@ -47,13 +49,14 @@ interface PositionsSectionProps {
   list: PositionsListState;
   accountName?: string;
   activePositionId?: string;
-  currentPositionCount?: number;
+  positionCounts?: PositionCounts;
   previewId: string;
   headingRef: Ref<HTMLHeadingElement>;
   onOpenPosition: (position: PositionListItem, offset: number, keyboard: boolean) => void;
   onViewChange: (view: PositionsView) => void;
   onStateChange: (state: CurrentTrackingState | null) => void;
   onSideChange: (side: PositionSide | null) => void;
+  onResetFilters: () => void;
   onSymbolChange: (symbol: string | null) => void;
   onLoadMore: () => void;
 }
@@ -67,20 +70,52 @@ export function PositionsSection({
   list,
   accountName,
   activePositionId,
-  currentPositionCount,
+  positionCounts,
   previewId,
   headingRef,
   onOpenPosition,
   onViewChange,
   onStateChange,
   onSideChange,
+  onResetFilters,
   onSymbolChange,
   onLoadMore,
 }: PositionsSectionProps) {
   const titleId = useId();
   const idPrefix = useId();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersPanel = useRef<HTMLDivElement>(null);
+  const filtersButton = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   const returnTo = `${location.pathname}${location.search}`;
+  const currentPositionCount = positionCounts?.currentPositionCount;
+  const closedPositionCount = positionCounts?.closedPositionCount;
+  const activeFilterCount = Number(filters.side !== null) + Number(filters.view === 'current' && filters.state !== null);
+  const filtersButtonText = activeFilterCount > 0 ? `Фильтры (${activeFilterCount})` : 'Фильтры';
+  const filtersId = `${idPrefix}-filters`;
+  useOverviewPanelPlacement(filtersOpen, filtersPanel);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    function closeOutside(event: globalThis.MouseEvent) {
+      const path = event.composedPath();
+      const panel = filtersPanel.current;
+      const button = filtersButton.current;
+      if (panel && button && !path.includes(panel) && !path.includes(button)) setFiltersOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setFiltersOpen(false);
+      filtersButton.current?.focus();
+    }
+    document.addEventListener('click', closeOutside, true);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('click', closeOutside, true);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [filtersOpen]);
 
   function handleSymbolSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,14 +143,19 @@ export function PositionsSection({
             type="button"
             className="segmented-option"
             aria-pressed={filters.view === 'closed'}
+            aria-label={closedPositionCount === undefined ? undefined : 'Закрытые ' + closedPositionCount}
             onClick={() => onViewChange('closed')}
           >
-            Закрытые
+            Закрытые{closedPositionCount !== undefined && <span className="overview-position-count"> {closedPositionCount}</span>}
           </button>
         </div>
       </header>
 
-      <div className="overview-filters">
+      <div className="overview-filters" onBlur={(event) => {
+        if (filtersOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          setFiltersOpen(false);
+        }
+      }}>
         <form key={filters.symbol ?? ''} className="symbol-filter" role="search" onSubmit={handleSymbolSubmit}>
           <label htmlFor={`${idPrefix}-symbol`} className="screen-reader-only">Символ</label>
           <div className="overview-search">
@@ -141,8 +181,22 @@ export function PositionsSection({
             </button>
           )}
         </form>
-        <details className="overview-disclosure overview-advanced-filters">
-          <summary>Фильтры{(filters.state || filters.side) && <span> · заданы</span>}</summary>
+        <button
+          ref={filtersButton}
+          type="button"
+          className="button button-secondary overview-filters-toggle"
+          aria-expanded={filtersOpen}
+          aria-controls={filtersId}
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >{filtersButtonText}</button>
+        <div
+          ref={filtersPanel}
+          id={filtersId}
+          role="region"
+          aria-label="Фильтры"
+          className="panel overview-advanced-filters"
+          hidden={!filtersOpen}
+        >
           <div className="positions-filters">
             {filters.view === 'current' && (
               <div className="field">
@@ -167,7 +221,12 @@ export function PositionsSection({
               </select>
             </div>
           </div>
-        </details>
+          <button type="button" className="button button-secondary" disabled={activeFilterCount === 0} onClick={() => {
+            // После сброса кнопка становится недоступной. Переносим фокус на применимый фильтр.
+            filtersPanel.current?.querySelector('select')?.focus();
+            onResetFilters();
+          }}>Сбросить</button>
+        </div>
       </div>
 
       {list.loading && (
@@ -229,7 +288,7 @@ export function PositionsSection({
                     )}
                     <span className="overview-position-side">{SIDE_LABELS[position.side]}</span>
                     {context && <span className="position-link-context">{context}</span>}
-                    {position.trackingState !== 'active' && (
+                    {position.trackingState !== 'active' && !(filters.view === 'closed' && position.trackingState === 'closed') && (
                       <span className={`tracking-state tracking-state-${position.trackingState}`}>
                         {TRACKING_STATE_LABELS[position.trackingState]}
                       </span>

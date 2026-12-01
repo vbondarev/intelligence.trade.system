@@ -26,6 +26,7 @@ Approved Implementation Plan и не требуют сохранения compati
 | DELETE | `/api/v1/me/exchange-accounts/{id}` | `disconnectExchangeAccount` |
 | POST | `/api/v1/exchange-accounts/{id}/sync` | `syncExchangeAccount` |
 | GET | `/api/v1/exchange-accounts/{id}/portfolio` | `getExchangeAccountPortfolio` |
+| GET | `/api/v1/exchange-accounts/{id}/position-counts` | `getExchangeAccountPositionCounts` |
 | GET | `/api/v1/positions` | `listPositions` |
 | GET | `/api/v1/positions/{id}` | `getPosition` |
 | GET | `/api/v1/positions/{id}/market` | `getPositionMarket` |
@@ -177,6 +178,20 @@ expired) не являются отдельными timeline events. Следу�
   всех позиций snapshot и могут объединять позиции с разными активами расчёта.
   Эти значения не являются суммой в одном `settlementAsset` и не нормализованы
   в USD; settlement-aware клиенты и Web client их не используют.
+
+## Счётчики позиций подключения
+
+`GET /api/v1/exchange-accounts/{id}/position-counts` возвращает `200` с
+двумя обязательными неотрицательными целыми полями. `currentPositionCount`
+включает позиции в состояниях `active`, `unknown`, `stale`.
+`closedPositionCount` включает позиции в состоянии `closed`. Оба числа
+считаются по сохранённым позициям выбранного подключения, независимо от
+снимка портфеля, фильтров и пагинации. Для своего подключения без позиций
+оба числа равны нулю.
+
+Операция требует Bearer и политику `TradeUser`. Некорректный или пустой
+GUID возвращает `400`, отсутствие аутентификации — `401`, запрет политики —
+`403`. Чужое и отсутствующее подключение возвращают одинаковый `404`.
 
 ## Свежесть realtime-наблюдения и рыночной оценки
 

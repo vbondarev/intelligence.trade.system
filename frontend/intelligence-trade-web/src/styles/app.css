@@ -890,18 +890,28 @@ h2.section-title {
 }
 
 .overview-list-header .segmented {
+  gap: var(--space-1);
+  padding: var(--space-1);
   min-inline-size: 0;
+  border-radius: var(--radius-medium);
 }
 
 .overview-list-header .segmented-option {
   min-height: 2rem;
   padding-inline: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
   font-size: var(--font-size-small);
   white-space: normal;
 }
 
 .overview-list-header .segmented-option[aria-pressed='true'] {
+  border-color: var(--color-accent-text);
   background: var(--color-selected);
+}
+
+.overview-list-header .segmented-option[aria-pressed='true']::after {
+  content: none;
 }
 
 .overview-position-count {
@@ -909,8 +919,8 @@ h2.section-title {
 }
 
 .overview-filters {
-  justify-content: start;
-  align-items: start;
+  position: relative;
+  inline-size: min(100%, 31rem);
   margin-block-end: var(--space-3);
 }
 
@@ -954,7 +964,7 @@ h2.section-title {
 }
 
 .overview-filters .symbol-filter {
-  flex: 0 1 22rem;
+  flex: 1 1 6rem;
   align-items: center;
 }
 
@@ -975,8 +985,41 @@ h2.section-title {
   cursor: pointer;
 }
 
+.overview-filters-toggle {
+  min-inline-size: min(100%, 8rem);
+  overflow-wrap: anywhere;
+}
+
+.overview-filters-toggle[aria-expanded='true'] {
+  border-color: var(--color-accent-text);
+  background: var(--color-selected);
+}
+
+.overview-advanced-filters {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-end: 0;
+  inline-size: min(22rem, 100%);
+  max-block-size: max(0px, calc(var(--overview-panel-room, 100dvh) - var(--space-3)));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.overview-advanced-filters[data-placement="above"] {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + var(--space-2));
+}
+
 .overview-advanced-filters > .positions-filters {
-  margin: var(--space-2) 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  margin: 0 0 var(--space-3);
+}
+
+.overview-advanced-filters select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .overview-position-side,
@@ -985,10 +1028,6 @@ h2.section-title {
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
   font-weight: 400;
-}
-
-.overview-position-side {
-  text-transform: capitalize;
 }
 
 .overview-open-indicator {
@@ -1073,7 +1112,7 @@ h2.section-title {
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-end: 0;
   inline-size: min(22rem, 100cqi);
-  max-block-size: max(0px, calc(var(--overview-account-room, 100dvh) - var(--space-3)));
+  max-block-size: max(0px, calc(var(--overview-panel-room, 100dvh) - var(--space-3)));
   overflow-y: auto;
   overscroll-behavior-y: contain;
   overflow-wrap: anywhere;
@@ -1341,6 +1380,8 @@ h2.section-title {
 @media (pointer: coarse) {
   .overview-list-header .segmented-option,
   .overview-disclosure > summary,
+  .overview-filters-toggle,
+  .overview-advanced-filters :is(select, .button),
   .overview-search :is(input, .button),
   .position-preview-content > .evaluation-panel > .button,
   .position-preview-content .position-timeline-toggle {
