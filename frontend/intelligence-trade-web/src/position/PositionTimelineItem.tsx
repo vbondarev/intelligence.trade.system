@@ -27,7 +27,6 @@ import type {
   PositionTimelinePositionChange,
   PositionTimelineRecommendation,
 } from './positionTypes';
-import './positionTimelineItem.css';
 
 interface PositionTimelineItemProps {
   item: TimelineItem;

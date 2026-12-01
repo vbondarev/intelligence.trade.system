@@ -1,3 +1,6 @@
+@import '../position/positionChart.css';
+@import '../position/positionTimelineItem.css';
+
 *,
 *::before,
 *::after {

@@ -48,7 +48,7 @@ test('пустой 401 после переоценки скрывает пози
   await loginThroughLanding(page);
   await page.getByRole('link', { name: /^BTCUSDT/ }).click();
   await expect(page.getByRole('heading', { name: /BTCUSDT/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Переоценить' }).click();
+  await page.getByRole('button', { name: 'Оценить позицию' }).click();
   await expect(page.getByRole('alert')).toContainText('Сессия завершена.');
   await expect(page.getByRole('button', { name: 'Войти снова' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /BTCUSDT/ })).toHaveCount(0);

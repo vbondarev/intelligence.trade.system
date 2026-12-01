@@ -12,7 +12,6 @@ import {
 } from 'lightweight-charts';
 import type { ChartCandle, PriceLevel } from './positionChartAdapter';
 import { chartPriceScale, formatChartPrice } from './chartPriceFormat';
-import './positionChart.css';
 
 interface PositionChartProps {
   candles: readonly ChartCandle[];
