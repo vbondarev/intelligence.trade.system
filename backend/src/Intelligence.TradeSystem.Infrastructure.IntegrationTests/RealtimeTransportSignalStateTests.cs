@@ -139,4 +139,44 @@ public sealed class RealtimeTransportSignalStateTests
             state.IsConnected);
         Assert.Null(state.GetPending());
     }
+
+    [Fact]
+    public void Discovery_keeps_a_captured_pending_restored_when_a_later_signal_is_acknowledged()
+    {
+        var state = new RealtimeTransportSignalState();
+        var restored = state.Publish(new RealtimeTransportState(RealtimeTransportStatus.Restored, Now), Now);
+        var captured = state.CaptureForDiscovery();
+        var rejected = state.Publish(
+            new RealtimeTransportState(RealtimeTransportStatus.MessageRejected, Now), Now);
+        state.Acknowledge(Assert.IsType<RealtimeTransportSignalState.PendingTransportState>(state.GetPending()));
+
+        Assert.Equal(restored.Version, captured.Pending?.Version);
+        Assert.True(captured.ShouldKeepSession(Now, TimeSpan.FromSeconds(30)));
+        var latest = state.CaptureForDiscovery();
+        Assert.Equal(rejected, latest.Signal);
+        Assert.Null(latest.Pending);
+        Assert.False(latest.ShouldKeepSession(Now, TimeSpan.FromSeconds(30)));
+    }
+
+    [Theory]
+    [InlineData(RealtimeTransportStatus.ConnectionLost)]
+    [InlineData(RealtimeTransportStatus.Restored)]
+    public void Discovery_checks_the_freshness_window_for_acknowledged_transport_signals(
+        RealtimeTransportStatus status)
+    {
+        var state = new RealtimeTransportSignalState();
+        var staleAfter = TimeSpan.FromSeconds(30);
+        Assert.False(state.CaptureForDiscovery().ShouldKeepSession(Now, staleAfter));
+
+        state.Publish(new RealtimeTransportState(status, Now), Now);
+        Assert.True(state.CaptureForDiscovery().ShouldKeepSession(Now + staleAfter, staleAfter));
+        state.Acknowledge(Assert.IsType<RealtimeTransportSignalState.PendingTransportState>(state.GetPending()));
+        var acknowledged = state.CaptureForDiscovery();
+
+        Assert.Null(acknowledged.Pending);
+        Assert.False(acknowledged.ShouldKeepSession(Now.AddTicks(-1), staleAfter));
+        Assert.True(acknowledged.ShouldKeepSession(Now, staleAfter));
+        Assert.True(acknowledged.ShouldKeepSession(Now + staleAfter - TimeSpan.FromTicks(1), staleAfter));
+        Assert.False(acknowledged.ShouldKeepSession(Now + staleAfter, staleAfter));
+    }
 }
