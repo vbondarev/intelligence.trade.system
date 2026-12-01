@@ -51,7 +51,8 @@ public sealed class ExchangeRealtimeObservationSupervisor(
         Phase Phase,
         ExchangeAccountId? AccountId,
         long? Generation,
-        long? SignalVersion);
+        long? SignalVersion,
+        bool HasScheduledWork);
 
     internal Func<Checkpoint, CancellationToken, Task>? OnCheckpoint { get; set; }
 
@@ -61,7 +62,12 @@ public sealed class ExchangeRealtimeObservationSupervisor(
         ActiveAccount? session = null,
         long? signalVersion = null) =>
         OnCheckpoint?.Invoke(
-            new Checkpoint(phase, session?.Key.ExchangeAccountId, session?.Generation, signalVersion),
+            new Checkpoint(
+                phase,
+                session?.Key.ExchangeAccountId,
+                session?.Generation,
+                signalVersion,
+                phase == Phase.WorkerProcessed && session is { HasScheduledWork: true }),
             cancellationToken) ?? Task.CompletedTask;
 
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -1146,6 +1152,7 @@ public sealed class ExchangeRealtimeObservationSupervisor(
         public bool IsGenerationFenced => Volatile.Read(ref _generationFenced) != 0;
         public long FencedGeneration => Interlocked.Read(ref _fencedGeneration);
         public bool IsReady => Volatile.Read(ref _ready) != 0;
+        public bool HasScheduledWork => Volatile.Read(ref _scheduled) != 0;
         public bool IsTransportConnected => !IsStopping && _transportState.IsConnected;
 
         public RealtimeTransportSignalState.DiscoverySnapshot CaptureTransportForDiscovery() =>

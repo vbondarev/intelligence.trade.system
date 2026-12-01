@@ -26,7 +26,8 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
         rest.SetPosition(OpenPosition(size: 1m));
         var factory = new TrackingRealtimeProviderFactory();
         await using var services = CreateApplicationServices(account, rest, clock, realtimeProviderFactory: factory);
-        var supervisor = CreateSupervisor(services, factory, clock, CreateSupervisorOptions());
+        var options = CreateSupervisorOptions(heartbeatInterval: TimeSpan.FromHours(1));
+        var supervisor = CreateSupervisor(services, factory, clock, options);
         var checkpoints = new ConcurrentDictionary<Phase, RestoredCheckpoint>();
         using var cancellation = new CancellationTokenSource();
 
@@ -79,7 +80,16 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
             var lossProcessed = Arm(Phase.WorkerProcessed);
             lossAcknowledged.Release.SetResult();
             await lossProcessed.Reached.Task.WaitAsync(CompletionTimeout);
+
+            // В двух порядках с pending worker должен взять работу до публикации Restored.
+            var scheduledBeforeRestored = acknowledgeBeforeCapture ? null : Arm(Phase.AfterDiscoverySchedule);
+            var workerRead = acknowledgeBeforeCapture ? null : Arm(Phase.BeforeWorkerRead);
             lossProcessed.Release.SetResult();
+            if (scheduledBeforeRestored is not null)
+            {
+                await scheduledBeforeRestored.Reached.Task.WaitAsync(CompletionTimeout);
+                await workerRead!.Reached.Task.WaitAsync(CompletionTimeout);
+            }
 
             var reconnecting = await ReadObservationStateAsync(account);
             Assert.Equal(RealtimeObservationTransportStatus.Reconnecting, reconnecting.TransportStatus);
@@ -90,6 +100,7 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
             Assert.Equal(0, provider.DisposeAttempts);
 
             discovery ??= Arm(capturePhase);
+            scheduledBeforeRestored?.Release.SetResult();
             var captured = await discovery.Reached.Task.WaitAsync(CompletionTimeout);
             Assert.Equal(reconnecting.Generation, captured.Generation);
             if (capturePhase == Phase.AfterSignalCapture)
@@ -97,7 +108,6 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
                 Assert.Equal(loss.SignalVersion, captured.SignalVersion);
             }
 
-            var workerRead = acknowledgeBeforeCapture ? null : Arm(Phase.BeforeWorkerRead);
             var restoredAcknowledged = Arm(Phase.AfterWorkerAcknowledge);
             AdvanceClock(TimeSpan.FromMinutes(1));
             provider.Report(RealtimeTransportStatus.Restored, clock.GetUtcNow());
@@ -105,7 +115,6 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
             var currentPass = Arm(Phase.BeforeDiscoverySchedule);
             if (workerRead is not null)
             {
-                await workerRead.Reached.Task.WaitAsync(CompletionTimeout);
                 discovery.Release.SetResult();
                 await currentPass.Reached.Task.WaitAsync(CompletionTimeout);
                 Assert.Equal(1, factory.CreatedCount);
@@ -118,7 +127,8 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
             Assert.Equal(reconnecting.Generation, restoredSignal.Generation);
             var restoredProcessed = Arm(Phase.WorkerProcessed);
             restoredAcknowledged.Release.SetResult();
-            await restoredProcessed.Reached.Task.WaitAsync(CompletionTimeout);
+            var recoveryWork = await restoredProcessed.Reached.Task.WaitAsync(CompletionTimeout);
+            Assert.Equal(reconnecting.Generation, recoveryWork.Generation);
             var after = await ReadObservationStateAsync(account);
             Assert.Equal(RealtimeObservationTransportStatus.Connected, after.TransportStatus);
             Assert.Equal(reconnecting.Generation, after.Generation);
@@ -132,6 +142,23 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
                 discovery.Release.SetResult();
                 await currentPass.Reached.Task.WaitAsync(CompletionTimeout);
             }
+
+            // MarkProcessed может повторно поставить работу, если Restored пришёл после MarkDequeued.
+            // Удерживаем discovery, пока worker не закончит эту работу и очередь сессии не освободится.
+            if (workerRead is not null)
+            {
+                Assert.True(recoveryWork.HasScheduledWork);
+            }
+
+            if (recoveryWork.HasScheduledWork)
+            {
+                var drained = Arm(Phase.WorkerProcessed);
+                restoredProcessed.Release.SetResult();
+                restoredProcessed = drained;
+                recoveryWork = await drained.Reached.Task.WaitAsync(CompletionTimeout);
+                Assert.Equal(after.Generation, recoveryWork.Generation);
+            }
+            Assert.False(recoveryWork.HasScheduledWork);
 
             // Завершаем удержанный проход и только затем считаем два новых прохода.
             for (var pass = 0; pass < 3; pass++)
@@ -148,6 +175,7 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests
                 await scheduled.Reached.Task.WaitAsync(CompletionTimeout);
                 var completedWork = await processed.Reached.Task.WaitAsync(CompletionTimeout);
                 Assert.Equal(after.Generation, completedWork.Generation);
+                Assert.False(completedWork.HasScheduledWork);
                 processed.Release.SetResult();
                 scheduled.Release.SetResult();
                 await nextPass.Reached.Task.WaitAsync(CompletionTimeout);
