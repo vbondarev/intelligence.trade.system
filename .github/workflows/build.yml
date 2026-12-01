@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ci_path: ${{ steps.classify.outputs.ci_path }}
+      pilot_mode: ${{ steps.classify.outputs.pilot_mode }}
       diff_base_sha: ${{ steps.classify.outputs.diff_base_sha }}
       diff_head_sha: ${{ steps.classify.outputs.diff_head_sha }}
       reason: ${{ steps.classify.outputs.reason }}
@@ -34,6 +35,8 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PILOT_HEAD: ${{ github.head_ref }}
+          PILOT_BASE: ${{ github.base_ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
@@ -182,6 +185,22 @@ jobs:
           if [[ "$docs_only" == true ]]; then
             emit_route docs "All changed paths are in the documentation/instructions whitelist."
           elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
+            if [[ "$PILOT_HEAD" == validation/278-a03-flr && "$PILOT_BASE" == validation/278-a03-flr-base ]]; then
+              case "$GITHUB_RUN_ATTEMPT" in
+                1|2|7|9) mode=F ;;
+                3|5|10) mode=L ;;
+                4|6|8) mode=R ;;
+                *) exit 1 ;;
+              esac
+              echo "pilot_mode=$mode" >> "$GITHUB_OUTPUT"
+              echo "ITS278 F/L/R mode=$mode head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
+              if [[ "$mode" == F ]]; then
+                emit_route full "A-03 full control on an otherwise ui-only change."
+                exit 0
+              fi
+            elif [[ "$PILOT_HEAD" == validation/278-a03-fallback && "$PILOT_BASE" == validation/278-a03-fallback-base ]]; then
+              echo "pilot_mode=fallback" >> "$GITHUB_OUTPUT"
+            fi
             emit_route ui-only "All changes are additions or modifications to eligible UI files."
           else
             emit_route full "The event or changed files require the full CI path."
@@ -585,11 +604,19 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
+        id: diagnostic_npm
         uses: actions/setup-node@v7
         with:
           node-version-file: frontend/intelligence-trade-web/.nvmrc
           cache: npm
           cache-dependency-path: frontend/intelligence-trade-web/package-lock.json
+
+      - name: Record F-L-R npm environment
+        env:
+          NPM_HIT: ${{ steps.diagnostic_npm.outputs.cache-hit }}
+          ARCH: ${{ runner.arch }}
+        run: |
+          printf 'ITS278 arch=%s npm-hit=%s node=%s\n' "$ARCH" "$NPM_HIT" "$(node --version)"
 
       - name: Install dependencies
         run: npm ci
@@ -641,9 +668,11 @@ jobs:
 
       - name: Restore compatible backend image bundle
         id: restore_bundle
-        if: github.event_name == 'pull_request' && needs['classify-changes'].outputs.ci_path == 'ui-only'
+        if: needs['classify-changes'].outputs.pilot_mode == 'R' || needs['classify-changes'].outputs.pilot_mode == 'fallback'
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE_DIAGNOSTIC: ${{ needs['classify-changes'].outputs.pilot_mode == 'R' }}
+          BUNDLE_FORCE_FALLBACK: ${{ needs['classify-changes'].outputs.pilot_mode == 'fallback' }}
         run: |
           if printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
             trap 'docker logout ghcr.io' EXIT
@@ -749,11 +778,19 @@ jobs:
         run: bash .github/scripts/compose-auth-smoke.sh
 
       - name: Setup Node.js
+        id: diagnostic_npm
         uses: actions/setup-node@v7
         with:
           node-version-file: frontend/intelligence-trade-web/.nvmrc
           cache: npm
           cache-dependency-path: frontend/intelligence-trade-web/package-lock.json
+
+      - name: Record F-L-R npm environment
+        env:
+          NPM_HIT: ${{ steps.diagnostic_npm.outputs.cache-hit }}
+          ARCH: ${{ runner.arch }}
+        run: |
+          printf 'ITS278 arch=%s npm-hit=%s node=%s\n' "$ARCH" "$NPM_HIT" "$(node --version)"
 
       - name: Install Playwright
         working-directory: frontend/intelligence-trade-web
@@ -762,6 +799,16 @@ jobs:
           npx playwright install --with-deps chromium webkit
 
       # Frontend и BFF проверяются раздельно: healthy frontend не означает доступный BFF и наоборот.
+      - name: Record F-L-R tool versions and base input
+        working-directory: frontend/intelligence-trade-web
+        run: |
+          docker version --format 'ITS278 Docker {{.Client.Version}} {{.Server.Version}}'
+          echo "ITS278 Compose $(docker compose version --short)"
+          echo "ITS278 Buildx $(docker buildx version)"
+          echo "ITS278 Playwright $(npx playwright --version)"
+          docker image inspect --format 'ITS278 registry-image {{join .RepoDigests ","}}' postgres:16-alpine
+          echo "ITS278 docker-input $(git rev-parse HEAD:backend) $(git rev-parse HEAD:frontend/intelligence-trade-web)"
+
       - name: Wait for frontend and BFF
         shell: bash
         run: |
