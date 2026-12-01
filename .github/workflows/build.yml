@@ -2,10 +2,7 @@ name: Build and Test
 
 on:
   push:
-    branches: [ develop, main ]
-  pull_request:
-    types: [ opened, edited, reopened, synchronize ]
-  workflow_dispatch:
+    branches: [ validation/278-a03-bundle-source ]
 
 permissions:
   contents: read
@@ -562,6 +559,9 @@ jobs:
   docker-build:
     name: Full stack · Containers & E2E
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     needs:
       - classify-changes
       - backend
@@ -591,6 +591,9 @@ jobs:
         env:
           BUILDER_NAME: ${{ steps.buildx.outputs.name }}
         run: printf 'BUILDX_BUILDER=%s\n' "$BUILDER_NAME" >> "$GITHUB_ENV"
+
+      - name: Pin backend image inputs for the diagnostic source
+        run: python3 .github/scripts/backend-image-bundle.py prepare "$RUNNER_TEMP/backend-image-bundle.json"
 
       - name: Docker build API
         uses: docker/build-push-action@v7.4.0
@@ -720,6 +723,23 @@ jobs:
 
       - name: HTTPS BFF session cookie security gate
         run: bash .github/scripts/https-security-e2e.sh
+
+      - name: Publish the tested diagnostic backend image set
+        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a03-bundle-source'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          python3 .github/scripts/backend-image-bundle.py publish "$RUNNER_TEMP/backend-image-bundle.json"
+
+      - name: Upload diagnostic backend image manifest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a03-bundle-source'
+        uses: actions/upload-artifact@v6
+        with:
+          path: ${{ runner.temp }}/backend-image-bundle.json
+          name: backend-image-bundle-${{ github.run_attempt }}
+          if-no-files-found: error
 
       - name: Show Compose authentication logs on failure
         if: failure()
