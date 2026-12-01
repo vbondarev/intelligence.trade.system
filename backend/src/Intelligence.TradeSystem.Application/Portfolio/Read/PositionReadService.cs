@@ -7,6 +7,12 @@ public sealed class PositionReadService(
     IPositionReadStore store,
     MarketMarkPriceService marketMarkPriceService)
 {
+    public Task<PositionReadCounts?> GetCountsByAccountAsync(
+        UserId userId,
+        ExchangeAccountId exchangeAccountId,
+        CancellationToken cancellationToken = default) =>
+        store.GetCountsByAccountAsync(userId, exchangeAccountId, cancellationToken);
+
     public async Task<PositionReadPage> ListAsync(
         UserId userId,
         PositionReadQuery query,

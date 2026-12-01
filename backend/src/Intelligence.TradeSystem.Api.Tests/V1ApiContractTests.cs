@@ -68,6 +68,7 @@ public sealed class V1ApiContractTests : IClassFixture<ApiWebApplicationFactory>
     [InlineData("POST", "/api/v1/positions/2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6/evaluation")]
     [InlineData("GET", "/api/v1/positions/2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6/timeline")]
     [InlineData("GET", "/api/v1/exchange-accounts/2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6/portfolio")]
+    [InlineData("GET", "/api/v1/exchange-accounts/2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6/position-counts")]
     public async Task Exchange_account_lifecycle_operations_require_authentication(
         string method,
         string path)

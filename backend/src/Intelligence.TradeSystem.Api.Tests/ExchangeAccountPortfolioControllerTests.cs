@@ -186,10 +186,87 @@ public sealed class ExchangeAccountPortfolioControllerTests : IClassFixture<ApiW
         store.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(2, 73)]
+    public async Task Get_position_counts_returns_both_totals_without_reading_the_portfolio(int current, int closed)
+    {
+        var userId = UserId.New();
+        var accountId = ExchangeAccountId.New();
+        var portfolioStore = new Mock<IPortfolioReadStore>(MockBehavior.Strict);
+        var positionStore = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        positionStore.Setup(x => x.GetCountsByAccountAsync(userId, accountId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PositionReadCounts(current, closed));
+        using var client = CreateClient(userId, portfolioStore.Object, positionReadStore: positionStore);
+
+        using var response = await client.GetAsync($"/api/v1/exchange-accounts/{accountId.Value}/position-counts");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<PositionCountsResponse>(V1JsonSerializerOptions.Default);
+        body.Should().Be(new PositionCountsResponse(current, closed));
+        portfolioStore.VerifyNoOtherCalls();
+        positionStore.Verify(x => x.GetCountsByAccountAsync(userId, accountId, It.IsAny<CancellationToken>()), Times.Once);
+        positionStore.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Get_position_counts_returns_the_same_404_for_a_missing_or_foreign_account()
+    {
+        var userId = UserId.New();
+        var positionStore = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        positionStore.Setup(x => x.GetCountsByAccountAsync(
+                userId, It.IsAny<ExchangeAccountId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PositionReadCounts?)null);
+        using var client = CreateClient(userId, Mock.Of<IPortfolioReadStore>(), positionReadStore: positionStore);
+
+        using var missing = await client.GetAsync($"/api/v1/exchange-accounts/{Guid.NewGuid()}/position-counts");
+        using var foreign = await client.GetAsync($"/api/v1/exchange-accounts/{Guid.NewGuid()}/position-counts");
+
+        missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        foreign.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var expected = await missing.Content.ReadFromJsonAsync<ProblemDetails>();
+        var actual = await foreign.Content.ReadFromJsonAsync<ProblemDetails>();
+        actual!.Type.Should().Be(expected!.Type);
+        actual.Detail.Should().Be(expected.Detail);
+        actual.Extensions["code"]!.ToString().Should().Be("resource_not_found");
+        positionStore.Verify(x => x.GetCountsByAccountAsync(
+            userId, It.IsAny<ExchangeAccountId>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("not-a-guid")]
+    public async Task Get_position_counts_validates_account_id_before_reading(string id)
+    {
+        var positionStore = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        using var client = CreateClient(UserId.New(), Mock.Of<IPortfolioReadStore>(), positionReadStore: positionStore);
+
+        using var response = await client.GetAsync($"/api/v1/exchange-accounts/{id}/position-counts");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Extensions["code"]!.ToString().Should().Be("validation_failed");
+        positionStore.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Get_position_counts_forbids_a_caller_without_trade_scope_before_reading()
+    {
+        var positionStore = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        using var client = CreateClient(UserId.New(), Mock.Of<IPortfolioReadStore>(), positionReadStore: positionStore);
+        client.DefaultRequestHeaders.Add(TestAuthenticationHandler.ScopeHeader, "trade.other");
+
+        using var response = await client.GetAsync($"/api/v1/exchange-accounts/{Guid.NewGuid()}/position-counts");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        positionStore.VerifyNoOtherCalls();
+    }
+
     private HttpClient CreateClient(
         UserId userId,
         IPortfolioReadStore store,
-        IReadOnlyList<PositionMarketValuationInput>? positions = null)
+        IReadOnlyList<PositionMarketValuationInput>? positions = null,
+        Mock<IPositionReadStore>? positionReadStore = null)
     {
         var observationStore = new Mock<IRealtimeObservationStateStore>(MockBehavior.Strict);
         observationStore.Setup(x => x.GetAsync(
@@ -198,7 +275,7 @@ public sealed class ExchangeAccountPortfolioControllerTests : IClassFixture<ApiW
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((Versioned<RealtimeObservationState>?)null);
         var valuationInputs = positions ?? [];
-        var positionStore = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        var positionStore = positionReadStore ?? new Mock<IPositionReadStore>(MockBehavior.Strict);
         positionStore.Setup(x => x.GetMarketValuationInputsByAccountAsync(
                 userId,
                 It.IsAny<ExchangeAccountId>(),
@@ -222,6 +299,8 @@ public sealed class ExchangeAccountPortfolioControllerTests : IClassFixture<ApiW
             {
                 services.RemoveAll<PortfolioReadService>();
                 services.AddSingleton(readService);
+                services.RemoveAll<IPositionReadStore>();
+                services.AddSingleton(positionStore.Object);
                 services.AddAuthentication(TestAuthenticationHandler.SchemeName)
                     .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>(
                         TestAuthenticationHandler.SchemeName,

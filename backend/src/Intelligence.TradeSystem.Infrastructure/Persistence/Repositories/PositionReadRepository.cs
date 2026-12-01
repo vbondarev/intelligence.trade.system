@@ -9,6 +9,29 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
 
 public sealed class PositionReadRepository(TradeSystemDbContext dbContext) : IPositionReadStore
 {
+    public Task<PositionReadCounts?> GetCountsByAccountAsync(
+        UserId userId,
+        ExchangeAccountId exchangeAccountId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureUserId(userId);
+        if (exchangeAccountId == default)
+        {
+            throw new ArgumentException("ExchangeAccountId must be initialized.", nameof(exchangeAccountId));
+        }
+
+        var currentStates = PositionReadQuery.CurrentTrackingStates;
+        return dbContext.ExchangeAccounts
+            .AsNoTracking()
+            .Where(account => account.Id == exchangeAccountId.Value && account.UserId == userId.Value)
+            .Select(account => new PositionReadCounts(
+                dbContext.Positions.Count(position =>
+                    position.ExchangeAccountId == account.Id && currentStates.Contains(position.TrackingState)),
+                dbContext.Positions.Count(position =>
+                    position.ExchangeAccountId == account.Id && position.TrackingState == PositionTrackingState.Closed)))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<PositionMarketValuationInput>> GetMarketValuationInputsByAccountAsync(
         UserId userId,
         ExchangeAccountId exchangeAccountId,

@@ -14,6 +14,7 @@ internal static class V1OperationIds
             ["DELETE api/v1/me/exchange-accounts/{id}"] = "disconnectExchangeAccount",
             ["POST api/v1/exchange-accounts/{id}/sync"] = "syncExchangeAccount",
             ["GET api/v1/exchange-accounts/{id}/portfolio"] = "getExchangeAccountPortfolio",
+            ["GET api/v1/exchange-accounts/{id}/position-counts"] = "getExchangeAccountPositionCounts",
             ["GET api/v1/positions"] = "listPositions",
             ["GET api/v1/positions/{id}"] = "getPosition",
             ["GET api/v1/positions/{id}/market"] = "getPositionMarket",

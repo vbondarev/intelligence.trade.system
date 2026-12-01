@@ -10,8 +10,10 @@ public sealed class PortfolioEndpointsTests
 {
     private const string AccountId = "2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6";
     private const string PortfolioPath = "/bff/me/exchange-accounts/" + AccountId + "/portfolio";
+    private const string PositionCountsPath = "/bff/me/exchange-accounts/" + AccountId + "/position-counts";
     private const string SyncPath = "/bff/me/exchange-accounts/" + AccountId + "/sync";
     private const string ApiPortfolio = BffApplicationFactory.ApiBaseAddress + "api/v1/exchange-accounts/" + AccountId + "/portfolio";
+    private const string ApiPositionCounts = BffApplicationFactory.ApiBaseAddress + "api/v1/exchange-accounts/" + AccountId + "/position-counts";
     private const string ApiSync = BffApplicationFactory.ApiBaseAddress + "api/v1/exchange-accounts/" + AccountId + "/sync";
 
     private const string PortfolioJson =
@@ -19,6 +21,68 @@ public sealed class PortfolioEndpointsTests
 
     private const string AccountJson =
         """{"id":"2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6","displayName":"Основной","exchange":"bybit","connectionStatus":"connected","capabilities":["readBalance","readPositions"],"lastSyncedAt":"2026-10-07T10:00:00+00:00"}""";
+
+    [Fact]
+    public async Task Position_counts_forwards_the_fixed_get_without_query_or_body_and_uses_no_store()
+    {
+        const string counts = """{"currentPositionCount":2,"closedPositionCount":73}""";
+        using var factory = new BffApplicationFactory();
+        factory.Api.Responder = (_, _) => Task.FromResult(RecordingHttpHandler.Json(HttpStatusCode.OK, counts));
+        using var browser = factory.CreateBrowser();
+        await browser.SignInAsync(accessToken: "access-visible-only-to-bff");
+        using var request = new HttpRequestMessage(HttpMethod.Get, PositionCountsPath + "?userId=other")
+        {
+            Content = new StringContent("browser-body"),
+        };
+
+        using var response = await browser.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().Be(counts);
+        var forwarded = factory.Api.Requests.Should().ContainSingle().Subject;
+        forwarded.Method.Should().Be(HttpMethod.Get);
+        forwarded.RequestUri.AbsoluteUri.Should().Be(ApiPositionCounts);
+        forwarded.Body.Should().BeEmpty();
+        forwarded.AuthorizationScheme.Should().Be("Bearer");
+        forwarded.AuthorizationParameter.Should().Be("access-visible-only-to-bff");
+    }
+
+    [Fact]
+    public async Task Position_counts_without_a_browser_session_does_not_reach_the_api()
+    {
+        using var factory = new BffApplicationFactory();
+        using var browser = factory.CreateBrowser();
+
+        using var response = await browser.Client.GetAsync(PositionCountsPath);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        factory.Api.Count.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task Position_counts_preserves_access_errors(HttpStatusCode status)
+    {
+        const string problem = """{"type":"urn:test:access","title":"Произошла ошибка доступа."}""";
+        using var factory = new BffApplicationFactory();
+        factory.Api.Responder = (_, _) => Task.FromResult(new HttpResponseMessage(status)
+        {
+            Content = new StringContent(problem, Encoding.UTF8, "application/problem+json"),
+        });
+        using var browser = factory.CreateBrowser();
+        await browser.SignInAsync();
+
+        using var response = await browser.Client.GetAsync(PositionCountsPath);
+
+        response.StatusCode.Should().Be(status);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().Be(problem);
+        factory.Api.Count.Should().Be(1);
+        factory.TokenEndpoint.Count.Should().Be(0);
+    }
 
     [Fact]
     public async Task Portfolio_forwards_to_the_exact_api_route_with_bearer_and_preserves_the_response()
@@ -268,6 +332,9 @@ public sealed class PortfolioEndpointsTests
 
     [Theory]
     [InlineData("GET", "/bff/me/exchange-accounts/not-a-guid/portfolio")]
+    [InlineData("GET", "/bff/me/exchange-accounts/not-a-guid/position-counts")]
+    [InlineData("GET", PositionCountsPath + "/extra")]
+    [InlineData("POST", PositionCountsPath)]
     [InlineData("POST", "/bff/me/exchange-accounts/not-a-guid/sync")]
     [InlineData("GET", "/bff/me/exchange-accounts/" + AccountId + "/portfolio/extra")]
     [InlineData("POST", "/bff/me/exchange-accounts/" + AccountId + "/sync/extra")]

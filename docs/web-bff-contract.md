@@ -156,16 +156,18 @@ Browser управляет read-only подключениями Bybit тольк
 
 ### Портфель, ручная синхронизация и позиции
 
-Обзор выбранного подключения использует три явные операции. Каждая вызывает ровно одну операцию `Api` с Bearer access token текущей session:
+Обзор выбранного подключения использует четыре явные операции. Каждая вызывает одну операцию `Api` с Bearer access token текущей session:
 
 | Browser endpoint | Операция `Api` |
 |---|---|
 | `GET /bff/me/exchange-accounts/{id}/portfolio` | `GET /api/v1/exchange-accounts/{id}/portfolio` |
+| `GET /bff/me/exchange-accounts/{id}/position-counts` | `GET /api/v1/exchange-accounts/{id}/position-counts` |
 | `POST /bff/me/exchange-accounts/{id}/sync` | `POST /api/v1/exchange-accounts/{id}/sync` |
 | `GET /bff/me/positions` | `GET /api/v1/positions` |
 
 - `{id}` принимается только как GUID; upstream path строится из фиксированного route. Другие методы и paths возвращают `404` без обращения к `Api`; операции отдельной позиции описаны в следующем разделе.
-- `portfolio` и `sync` не передают в `Api` query string и body запроса.
+- `portfolio`, `position-counts` и `sync` не передают в `Api` query string и body запроса.
+- `position-counts` возвращает `Cache-Control: no-store`. GUID из нулей попадает в фиксированный upstream route и получает `400` от `Api`. Чужое или отсутствующее подключение возвращает `404` от `Api`.
 - `GET /bff/me/positions` передаёт в `Api` только параметры allowlist: `exchangeAccountId`, `trackingState`, `symbol`, `side`, `pageSize`, `cursor`. Значения передаются без интерпретации и URL-encoded, повторяющиеся значения сохраняются; валидацию, фильтрацию и разбор opaque cursor выполняет `Api`. Остальные параметры, включая `userId`, отбрасываются.
 - `sync` — unsafe-запрос: он проходит centralized CSRF-проверку, и без валидного `X-CSRF-TOKEN` `Api` не вызывается.
 - Статус и JSON body ответа `Api`, кроме `401`, передаются browser без изменения, включая `204` портфеля без данных и `ProblemDetails`; non-JSON body отбрасывается. `401` приводит к одному принудительному refresh и ровно одному повтору; повторный `401` завершает BFF session.

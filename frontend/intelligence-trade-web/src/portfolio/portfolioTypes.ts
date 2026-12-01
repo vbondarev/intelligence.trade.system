@@ -38,6 +38,11 @@ export interface Portfolio {
   valuationFreshness?: ValuationFreshness | null;
 }
 
+export interface PositionCounts {
+  currentPositionCount: number;
+  closedPositionCount: number;
+}
+
 /** Позиция списка. `positionValue` и `unrealizedPnl` выражены в `settlementAsset`, а не в USD. */
 export interface PositionListItem {
   id: string;

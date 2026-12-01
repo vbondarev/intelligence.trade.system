@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { jsonResponse, mockFetch } from '../test/fetchMock';
-import { PortfolioApiError, getPortfolio, listPositions, positionsUrl } from './portfolioApi';
+import { PortfolioApiError, getPortfolio, getPositionCounts, listPositions, positionsUrl } from './portfolioApi';
 import type { Portfolio, PositionListItem } from './portfolioTypes';
 
 const ACCOUNT_ID = '2f6f4e0a-9b0b-4a3b-8db2-07e3c4b1d9a6';
 const PORTFOLIO_URL = `/bff/me/exchange-accounts/${ACCOUNT_ID}/portfolio`;
+const COUNTS_URL = `/bff/me/exchange-accounts/${ACCOUNT_ID}/position-counts`;
 
 const portfolio: Portfolio = {
   exchangeAccountId: ACCOUNT_ID,
@@ -53,6 +54,26 @@ function problemResponse(status: number, body: Record<string, unknown>): Respons
 }
 
 describe('portfolioApi', () => {
+  it('reads both position counts through the same-origin BFF without caching', async () => {
+    const counts = { currentPositionCount: 0, closedPositionCount: 1_000_000 };
+    const requests = mockFetch({ [COUNTS_URL]: () => jsonResponse(counts) });
+
+    await expect(getPositionCounts(ACCOUNT_ID)).resolves.toEqual(counts);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.init).toMatchObject({ credentials: 'same-origin', cache: 'no-store' });
+  });
+
+  it.each([
+    { currentPositionCount: 3 },
+    { currentPositionCount: -1, closedPositionCount: 10 },
+    { currentPositionCount: 3, closedPositionCount: 10.5 },
+    { currentPositionCount: 3, closedPositionCount: '10' },
+  ])('rejects an invalid counts pair %j', async (counts) => {
+    mockFetch({ [COUNTS_URL]: () => jsonResponse(counts) });
+
+    await expect(getPositionCounts(ACCOUNT_ID)).rejects.toBeInstanceOf(PortfolioApiError);
+  });
+
   it('reads the portfolio through the same-origin BFF without caching', async () => {
     const requests = mockFetch({
       // Поля, которые UI не использует, допускаются: контракт развивается аддитивно.

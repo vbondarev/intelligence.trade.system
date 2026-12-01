@@ -102,6 +102,7 @@ const ethPosition = position({
 });
 
 const portfolioUrl = (id: string) => `${ACCOUNTS_URL}/${id}/portfolio`;
+const countsUrl = (id: string) => `${ACCOUNTS_URL}/${id}/position-counts`;
 const syncUrl = (id: string) => `${ACCOUNTS_URL}/${id}/sync`;
 const positionsUrl = (id: string, query = '') => `/bff/me/positions?exchangeAccountId=${id}${query}`;
 
@@ -152,11 +153,12 @@ function renderHome(path: string, routes: Record<string, RouteHandler>): Recorde
 function accountRoutes(
   accounts: ExchangeAccount[],
   selectedId = MAIN_ID,
-  options: { portfolio?: RouteHandler; positions?: RouteHandler } = {},
+  options: { portfolio?: RouteHandler; positions?: RouteHandler; counts?: RouteHandler } = {},
 ): Record<string, RouteHandler> {
   return {
     [ACCOUNTS_URL]: () => jsonResponse({ items: accounts }),
     [portfolioUrl(selectedId)]: options.portfolio ?? (() => jsonResponse(portfolio({}, selectedId))),
+    [countsUrl(selectedId)]: options.counts ?? (() => countsResponse(3, 12)),
     [positionsUrl(selectedId)]: options.positions ?? (() => page([position()])),
   };
 }
@@ -176,6 +178,14 @@ function urls(requests: RecordedRequest[], url: string): RecordedRequest[] {
 }
 
 const findSummary = () => screen.findByRole('region', { name: 'Сводка' });
+
+function countsResponse(currentPositionCount: number, closedPositionCount: number): Response {
+  return jsonResponse({ currentPositionCount, closedPositionCount });
+}
+
+function getFiltersButton() {
+  return screen.getByRole('button', { name: /^Фильтры/ });
+}
 
 async function openAccountDetails(): Promise<HTMLDetailsElement> {
   const details = await waitFor(() => {
@@ -325,7 +335,7 @@ describe('HomePage portfolio summary', () => {
     expect(valueOf(details, 'REST-снимок')).toBe('Данных пока нет');
   });
 
-  it('показывает суммы счёта в USD, количество позиций и свежесть полного снимка', async () => {
+  it('показывает суммы счёта в USD и свежесть полного снимка', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-07T10:00:00Z'));
     renderHome('/app', accountRoutes([mainAccount]));
@@ -334,7 +344,6 @@ describe('HomePage portfolio summary', () => {
     expect(valueOf(summary, 'Общий капитал')).toBe('$18 420');
     expect(valueOf(summary, 'Доступно')).toBe('$7 310');
     expect(valueOf(summary, 'Нереализованный PnL')).toBe('+$265');
-    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
     const account = await openAccountDetails();
     expect(account.querySelector('summary')).toHaveTextContent('Данные актуальны');
     expect(within(account).getByText('Подключено')).toBeVisible();
@@ -448,6 +457,16 @@ describe('HomePage portfolio summary', () => {
     expect(summary).toHaveTextContent('Данные актуальны');
   });
 
+  it('закрывает сведения о подключении при клике за пределами группы управления', async () => {
+    renderHome('/app', accountRoutes([mainAccount]));
+    const details = await openAccountDetails();
+
+    await userEvent.click(within(details).getByText('REST-снимок'));
+    expect(details.open).toBe(true);
+    await userEvent.click(await findSummary());
+    expect(details.open).toBe(false);
+  });
+
   it('убирает раскрытые сведения с пути фокуса при выходе из группы управления', async () => {
     renderHome('/app', accountRoutes([mainAccount]));
     const details = await openAccountDetails();
@@ -478,7 +497,6 @@ describe('HomePage portfolio summary', () => {
     const summary = await findSummary();
     expect(valueOf(summary, 'Объём позиций')).toBe('13 000 USDT');
     expect(plain(within(summary).getByText(/Long/).textContent)).toContain('Long 10 000 USDT · Short 3 000 USDT');
-    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
   });
 
   it('shows a single USDC exposure group', async () => {
@@ -522,10 +540,25 @@ describe('HomePage portfolio summary', () => {
 });
 
 describe('HomePage positions', () => {
-  it('показывает счётчик портфеля при пустой экспозиции и фильтрации списка', async () => {
-    renderHome('/app?side=short', {
+  it('показывает полученные нули при отсутствии снимка, пока ответ ожидается числа скрыты', async () => {
+    const counters = deferred<Response>();
+    renderHome('/app', accountRoutes([mainAccount], MAIN_ID, {
+      portfolio: () => new Response(null, { status: 204 }),
+      counts: () => counters.promise,
+    }));
+
+    expect(await screen.findByRole('button', { name: 'Открытые' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые' })).toBeVisible();
+    await act(async () => counters.resolve(countsResponse(0, 0)));
+    expect(screen.getByRole('button', { name: 'Открытые 0' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 0' })).toBeVisible();
+  });
+
+  it('показывает общие счётчики независимо от сводки, фильтра и выбранной вкладки', async () => {
+    const requests = renderHome('/app?side=short', {
       ...accountRoutes([mainAccount], MAIN_ID, {
         portfolio: () => jsonResponse(portfolio({ exposures: [], currentPositionCount: 3, isComplete: false })),
+        counts: () => countsResponse(4, 12),
       }),
       [positionsUrl(MAIN_ID, '&side=short')]: () => page([position({ side: 'short' })]),
       [positionsUrl(MAIN_ID, '&trackingState=closed&side=short')]: () => page([]),
@@ -533,10 +566,13 @@ describe('HomePage positions', () => {
 
     const summary = await findSummary();
     expect(within(summary).getByText('Экспозиция недоступна.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Закрытые' }));
+    expect(valueOf(summary, 'Открытые позиции')).toBe('3');
+    expect(await screen.findByRole('button', { name: 'Открытые 4' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Закрытые 12' }));
     expect(await screen.findByText('Закрытых позиций нет.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Открытые 4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 12' })).toHaveAttribute('aria-pressed', 'true');
+    expect(urls(requests, countsUrl(MAIN_ID))).toHaveLength(1);
   });
 
   it('показывает текущие позиции с объёмом и PnL в активе расчёта', async () => {
@@ -561,10 +597,10 @@ describe('HomePage positions', () => {
     });
     await screen.findByText('Текущих позиций нет.');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Закрытые' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Закрытые/ }));
 
     const card = await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
-    expect(within(card.closest('tr')!).getByText('Закрыта', { selector: 'span' })).toBeVisible();
+    expect(within(card.closest('tr')!).queryByText('Закрыта', { selector: 'span' })).not.toBeInTheDocument();
     expect(urls(requests, positionsUrl(MAIN_ID, '&trackingState=closed'))).toHaveLength(1);
     expect(searchParams().get('view')).toBe('closed');
     expect(searchParams().has('state')).toBe(false);
@@ -579,12 +615,50 @@ describe('HomePage positions', () => {
     });
     await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
 
-    await userEvent.click(screen.getByText('Фильтры', { selector: 'summary' }));
+    await userEvent.click(getFiltersButton());
     await userEvent.selectOptions(screen.getByLabelText('Состояние'), 'stale');
 
     await screen.findByText('Устарела');
     expect(urls(requests, positionsUrl(MAIN_ID, '&trackingState=stale'))).toHaveLength(1);
     expect(searchParams().get('state')).toBe('stale');
+  });
+
+  it('закрывает фильтры снаружи и возвращает фокус кнопке после Escape', async () => {
+    renderHome('/app', accountRoutes([mainAccount]));
+    await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
+    const filters = getFiltersButton();
+
+    await userEvent.click(filters);
+    expect(filters).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(screen.getByRole('region', { name: 'Сводка' }));
+    expect(filters).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(filters);
+    await userEvent.tab();
+    expect(screen.getByLabelText('Состояние')).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(filters).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Фильтры' })).not.toBeInTheDocument();
+  });
+
+  it('сбрасывает только состояние и направление без промежуточных запросов', async () => {
+    const requests = renderHome(`/app?account=${MAIN_ID}&state=stale&side=short&symbol=BTCUSDT`, {
+      ...accountRoutes([mainAccount]),
+      [positionsUrl(MAIN_ID, '&trackingState=stale&side=short&symbol=BTCUSDT')]: () => page([]),
+      [positionsUrl(MAIN_ID, '&symbol=BTCUSDT')]: () => page([position()]),
+    });
+    await screen.findByText('Текущих позиций нет.');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Фильтры (2)' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Фильтры' })).getByRole('button', { name: 'Сбросить' }));
+
+    await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
+    expect([...searchParams()]).toEqual([['account', MAIN_ID], ['symbol', 'BTCUSDT']]);
+    expect(requests.filter((request) => request.url.startsWith('/bff/me/positions?')).map((request) => request.url)).toEqual([
+      positionsUrl(MAIN_ID, '&trackingState=stale&side=short&symbol=BTCUSDT'),
+      positionsUrl(MAIN_ID, '&symbol=BTCUSDT'),
+    ]);
+    expect(urls(requests, countsUrl(MAIN_ID))).toHaveLength(1);
   });
 
   it('фильтрует позиции по направлению', async () => {
@@ -594,7 +668,7 @@ describe('HomePage positions', () => {
     });
     await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' });
 
-    await userEvent.click(screen.getByText('Фильтры', { selector: 'summary' }));
+    await userEvent.click(getFiltersButton());
     await userEvent.selectOptions(screen.getByLabelText('Направление'), 'short');
 
     expect(await screen.findByRole('link', { name: 'BTCUSDT · 0,15 SHORT' })).toBeVisible();
@@ -685,7 +759,7 @@ describe('HomePage manual sync', () => {
       ...accountRoutes([mainAccount], MAIN_ID, {
         portfolio: () => {
           portfolioCalls += 1;
-          return jsonResponse(portfolio({ currentPositionCount: portfolioCalls === 1 ? 3 : 4 }));
+          return jsonResponse(portfolio({ totalUnrealizedPnl: portfolioCalls === 1 ? 265 : 400 }));
         },
       }),
       [syncUrl(MAIN_ID)]: () => sync.promise,
@@ -698,7 +772,7 @@ describe('HomePage manual sync', () => {
     expect(await screen.findByRole('button', { name: 'Синхронизация…' })).toBeDisabled();
     sync.resolve(jsonResponse(mainAccount));
     expect(await screen.findByText('Синхронизация завершена.')).toBeVisible();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Открытые 4' })).toBeVisible());
+    await waitFor(() => expect(valueOf(screen.getByRole('region', { name: 'Сводка' }), 'Нереализованный PnL')).toBe('+$400'));
     expect(screen.getByRole('button', { name: 'Синхронизировать' })).toBeEnabled();
     const post = urls(requests, syncUrl(MAIN_ID));
     expect(post).toHaveLength(1);
@@ -749,7 +823,7 @@ describe('HomePage manual sync', () => {
     });
 
     await findSummary();
-    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Открытые 3' })).toBeVisible();
     expect(await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Загрузить ещё' })).toBeVisible();
 
@@ -823,12 +897,172 @@ describe('HomePage manual sync', () => {
   });
 });
 
+describe('HomePage position counts reads', () => {
+  it.each([403, 404])('сохраняет свежую пару при 503 и убирает её при %s', async (accessStatus) => {
+    let response = () => countsResponse(4, 12);
+    const requests = renderHome('/app', accountRoutes([mainAccount], MAIN_ID, { counts: () => response() }));
+    expect(await screen.findByRole('button', { name: 'Открытые 4' })).toBeVisible();
+
+    response = () => problem(503, 'service_unavailable');
+    act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
+    await waitFor(() => expect(urls(requests, countsUrl(MAIN_ID))).toHaveLength(2));
+    expect(screen.getByRole('button', { name: 'Открытые 4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 12' })).toBeVisible();
+
+    response = () => new Response(null, { status: accessStatus });
+    act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
+    expect(await screen.findByRole('button', { name: 'Открытые' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые' })).toBeVisible();
+  });
+
+  it('прерывает старое чтение и сохраняет счётчики нового аккаунта после позднего ответа', async () => {
+    const late = deferred<Response>();
+    const requests = renderHome(`/app?account=${MAIN_ID}`, {
+      ...accountRoutes([mainAccount, secondAccount], MAIN_ID, { counts: () => late.promise }),
+      [portfolioUrl(SECOND_ID)]: () => jsonResponse(portfolio({}, SECOND_ID)),
+      [positionsUrl(SECOND_ID)]: () => page([]),
+      [countsUrl(SECOND_ID)]: () => countsResponse(7, 24),
+    });
+    await waitFor(() => expect(urls(requests, countsUrl(MAIN_ID))).toHaveLength(1));
+    const initial = urls(requests, countsUrl(MAIN_ID))[0];
+
+    await userEvent.selectOptions(screen.getByLabelText('Подключение'), SECOND_ID);
+    expect(await screen.findByRole('button', { name: 'Открытые 7' })).toBeVisible();
+    expect(initial?.init?.signal?.aborted).toBe(true);
+    await act(async () => late.resolve(countsResponse(2, 5)));
+    expect(screen.getByRole('button', { name: 'Открытые 7' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 24' })).toBeVisible();
+  });
+
+  it('игнорирует устаревший 401 и завершает текущую сессию только при актуальном 401', async () => {
+    const stale = deferred<Response>();
+    let reads = 0;
+    const requests = renderHome('/app', accountRoutes([mainAccount], MAIN_ID, {
+      counts: () => ++reads === 1 ? stale.promise : new Response(null, { status: 401 }),
+    }));
+    await waitFor(() => expect(reads).toBe(1));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Проверить сессию' }));
+    expect(urls(requests, '/bff/auth/session')).toHaveLength(2);
+    await act(async () => stale.resolve(new Response(null, { status: 401 })));
+    expect(screen.getByRole('button', { name: 'Открытые' })).toBeVisible();
+
+    act(() => emitRealtime({ type: 'recovery' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Сессия завершена. Войдите снова.');
+    expect(reads).toBe(2);
+  });
+
+  it('объединяет realtime в окне от первого события и оставляет одно перечитывание при занятом GET', async () => {
+    const running = deferred<Response>();
+    let reads = 0;
+    renderHome('/app', accountRoutes([mainAccount], MAIN_ID, {
+      counts: () => ++reads === 1 ? countsResponse(3, 12) : reads === 2 ? running.promise : countsResponse(5, 20),
+    }));
+    expect(await screen.findByRole('button', { name: 'Открытые 3' })).toBeVisible();
+
+    const invalidate = () => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID });
+    const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      act(invalidate);
+      await advance(100);
+      act(invalidate);
+      await advance(149);
+      expect(reads).toBe(1);
+      await advance(1);
+      expect(reads).toBe(2);
+
+      act(invalidate);
+      await advance(250);
+      act(invalidate);
+      await advance(250);
+      expect(reads).toBe(2);
+      await act(async () => running.resolve(countsResponse(4, 18)));
+      expect(reads).toBe(3);
+      expect(screen.getByRole('button', { name: 'Открытые 5' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Закрытые 20' })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([200, 503])('перечитывает пару после ручной синхронизации с кодом %s при выключенном автообновлении', async (status) => {
+    let reads = 0;
+    renderHome('/app', {
+      ...accountRoutes([mainAccount], MAIN_ID, { counts: () => ++reads === 1 ? countsResponse(3, 12) : countsResponse(4, 18) }),
+      [syncUrl(MAIN_ID)]: () => status === 200 ? jsonResponse(mainAccount) : problem(503, 'exchange_unavailable'),
+    });
+    expect(await screen.findByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Приостановить автообновление' }));
+    await openAccountDetails();
+    await userEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
+
+    expect(await screen.findByRole('button', { name: 'Открытые 4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 18' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Возобновить автообновление' })).toBeVisible();
+    expect(reads).toBe(2);
+  });
+
+  it('завершает замену явного чтения после recovery, если обзор поставили на паузу', async () => {
+    const explicit = deferred<Response>();
+    const replacement = deferred<Response>();
+    let reads = 0;
+    const requests = renderHome('/app', {
+      ...accountRoutes([mainAccount], MAIN_ID, {
+        counts: () => ++reads === 1 ? countsResponse(3, 12) : reads === 2 ? explicit.promise : replacement.promise,
+      }),
+      [syncUrl(MAIN_ID)]: () => jsonResponse(mainAccount),
+    });
+    expect(await screen.findByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    await openAccountDetails();
+    await userEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
+    await waitFor(() => expect(reads).toBe(2));
+
+    act(() => emitRealtime({ type: 'recovery' }));
+    await waitFor(() => expect(reads).toBe(3));
+    expect(urls(requests, countsUrl(MAIN_ID))[1]?.init?.signal?.aborted).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Приостановить автообновление' }));
+    await act(async () => replacement.resolve(countsResponse(4, 18)));
+
+    expect(screen.getByRole('button', { name: 'Открытые 4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 18' })).toBeVisible();
+  });
+
+  it('приостанавливает фоновое чтение и возобновляет обзор до готовности новой пары', async () => {
+    const background = deferred<Response>();
+    const resumed = deferred<Response>();
+    let reads = 0;
+    const requests = renderHome('/app', accountRoutes([mainAccount], MAIN_ID, {
+      counts: () => ++reads === 1 ? countsResponse(3, 12) : reads === 2 ? background.promise : resumed.promise,
+    }));
+    expect(await screen.findByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    await act(async () => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: SECOND_ID }));
+    expect(reads).toBe(1);
+    act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
+    await waitFor(() => expect(reads).toBe(2));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Приостановить автообновление' }));
+    expect(urls(requests, countsUrl(MAIN_ID))[1]?.init?.signal?.aborted).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Возобновить автообновление' }));
+    expect(await screen.findByRole('button', { name: 'Приостановить автообновление' })).toBeVisible();
+    expect(reads).toBe(3);
+    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    await act(async () => resumed.resolve(problem(503, 'service_unavailable')));
+    await act(async () => background.resolve(countsResponse(7, 24)));
+    expect(screen.getByRole('button', { name: 'Приостановить автообновление' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Закрытые 12' })).toBeVisible();
+  });
+});
+
 describe('HomePage manual sync bound to its account', () => {
   function twoAccountRoutes(syncMain: RouteHandler): Record<string, RouteHandler> {
     return {
       [ACCOUNTS_URL]: () => jsonResponse({ items: [mainAccount, secondAccount] }),
       [portfolioUrl(MAIN_ID)]: () => jsonResponse(portfolio()),
       [portfolioUrl(SECOND_ID)]: () => jsonResponse(portfolio({ currentPositionCount: 7 }, SECOND_ID)),
+      [countsUrl(MAIN_ID)]: () => countsResponse(3, 12),
+      [countsUrl(SECOND_ID)]: () => countsResponse(7, 24),
       [positionsUrl(MAIN_ID)]: () => page([position()]),
       [positionsUrl(SECOND_ID)]: () => page([ethPosition]),
       [syncUrl(MAIN_ID)]: syncMain,
@@ -859,7 +1093,7 @@ describe('HomePage manual sync bound to its account', () => {
 
     expect(searchParams().get('account')).toBe(SECOND_ID);
     expect(screen.getByText('Второй', { selector: '.overview-account-label' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Открытые 7' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Открытые 7' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'ETHUSDC · 2,4 LONG' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'BTCUSDT · 0,15 LONG' })).not.toBeInTheDocument();
     expect(screen.queryByText('Синхронизация завершена.')).not.toBeInTheDocument();
@@ -914,7 +1148,7 @@ describe('HomePage async race protection', () => {
     renderHome(`/app?account=${MAIN_ID}`, {
       [ACCOUNTS_URL]: () => jsonResponse({ items: [mainAccount, secondAccount] }),
       [portfolioUrl(MAIN_ID)]: () => lateMain.promise,
-      [portfolioUrl(SECOND_ID)]: () => jsonResponse(portfolio({ currentPositionCount: 7 }, SECOND_ID)),
+      [portfolioUrl(SECOND_ID)]: () => jsonResponse(portfolio({ totalUnrealizedPnl: 700 }, SECOND_ID)),
       [positionsUrl(MAIN_ID)]: () => page([position()]),
       [positionsUrl(SECOND_ID)]: () => page([ethPosition]),
     });
@@ -922,11 +1156,11 @@ describe('HomePage async race protection', () => {
 
     await userEvent.selectOptions(screen.getByLabelText('Подключение'), SECOND_ID);
     await findSummary();
-    lateMain.resolve(jsonResponse(portfolio({ currentPositionCount: 1 })));
+    lateMain.resolve(jsonResponse(portfolio({ totalUnrealizedPnl: 100 })));
 
     await screen.findByRole('link', { name: 'ETHUSDC · 2,4 LONG' });
     await new Promise((settle) => setTimeout(settle, 0));
-    expect(screen.getByRole('button', { name: 'Открытые 7' })).toBeVisible();
+    expect(valueOf(await findSummary(), 'Нереализованный PnL')).toBe('+$700');
     expect(screen.getByText('Второй', { selector: '.overview-account-label' })).toBeVisible();
   });
 
@@ -938,7 +1172,7 @@ describe('HomePage async race protection', () => {
     });
     await findSummary();
 
-    await userEvent.click(screen.getByText('Фильтры', { selector: 'summary' }));
+    await userEvent.click(getFiltersButton());
     await userEvent.selectOptions(screen.getByLabelText('Направление'), 'short');
     await screen.findByRole('link', { name: 'BTCUSDT · 0,15 SHORT' });
     lateAll.resolve(page([ethPosition]));
@@ -1390,7 +1624,7 @@ describe('recovery of closed positions', () => {
     expect(searchParams().get('account')).toBe(MAIN_ID);
     expect(searchParams().get('view')).toBe('closed');
     expect(searchParams().get('side')).toBe('long');
-    expect(screen.getByRole('button', { name: 'Закрытые' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^Закрытые/ })).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
@@ -1401,7 +1635,7 @@ describe('непрерывная инвалидация портфеля', () =>
     const second = deferred<Response>();
     let calls = 0;
     const requests = renderHome(`/app?account=${MAIN_ID}`, accountRoutes([mainAccount], MAIN_ID, {
-      portfolio: () => ++calls === 1 ? first.promise : calls === 2 ? second.promise : jsonResponse(portfolio({ currentPositionCount: 9 })),
+      portfolio: () => ++calls === 1 ? first.promise : calls === 2 ? second.promise : jsonResponse(portfolio({ totalUnrealizedPnl: 900 })),
     }));
     await waitFor(() => expect(calls).toBe(1));
     act(() => {
@@ -1410,12 +1644,13 @@ describe('непрерывная инвалидация портфеля', () =>
       emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID });
     });
     expect(calls).toBe(1);
-    await act(async () => first.resolve(jsonResponse(portfolio({ currentPositionCount: 4 }))));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Открытые 4' })).toBeVisible());
+    await act(async () => first.resolve(jsonResponse(portfolio({ totalUnrealizedPnl: 400 }))));
+    const summary = await findSummary();
+    expect(valueOf(summary, 'Нереализованный PnL')).toBe('+$400');
     await waitFor(() => expect(calls).toBe(2));
     act(() => emitRealtime({ type: 'portfolio.updated', exchangeAccountId: MAIN_ID }));
-    await act(async () => second.resolve(jsonResponse(portfolio({ currentPositionCount: 7 }))));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Открытые 9' })).toBeVisible());
+    await act(async () => second.resolve(jsonResponse(portfolio({ totalUnrealizedPnl: 700 }))));
+    await waitFor(() => expect(valueOf(summary, 'Нереализованный PnL')).toBe('+$900'));
     expect(calls).toBe(3);
     expect(requests.some((request) => request.init?.method === 'POST')).toBe(false);
   });

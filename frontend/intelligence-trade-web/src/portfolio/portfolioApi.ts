@@ -4,6 +4,7 @@ import type {
   Portfolio,
   PortfolioCapital,
   PortfolioExposure,
+  PositionCounts,
   PositionListItem,
   PositionListQuery,
   PositionPage,
@@ -42,6 +43,16 @@ export async function getPortfolio(accountId: string, signal?: AbortSignal): Pro
   }
 
   return body;
+}
+
+export async function getPositionCounts(accountId: string, signal?: AbortSignal): Promise<PositionCounts> {
+  const response = await get(`${ACCOUNTS_URL}/${encodeURIComponent(accountId)}/position-counts`, signal);
+  const body: unknown = await readSuccessJson(response, () => new PortfolioApiError(response.status), signal);
+  if (!isObject(body) || !isPositionCount(body.currentPositionCount) || !isPositionCount(body.closedPositionCount)) {
+    throw new PortfolioApiError(response.status);
+  }
+
+  return { currentPositionCount: body.currentPositionCount, closedPositionCount: body.closedPositionCount };
 }
 
 export async function listPositions(query: PositionListQuery, signal?: AbortSignal): Promise<PositionPage> {
@@ -104,6 +115,10 @@ async function toError(response: Response, signal?: AbortSignal): Promise<Portfo
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPositionCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isNullableNumber(value: unknown): value is number | null {

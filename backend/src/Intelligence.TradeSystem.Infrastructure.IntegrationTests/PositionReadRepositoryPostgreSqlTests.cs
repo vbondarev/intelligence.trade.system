@@ -19,6 +19,41 @@ public sealed class PositionReadRepositoryPostgreSqlTests(PostgreSqlFixture fixt
         new(2026, 9, 20, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task Counts_use_one_query_for_every_position_state_of_one_owned_account_without_a_snapshot()
+    {
+        var userId = UserId.New();
+        var account = CreateAccount(userId);
+        var empty = CreateAccount(userId);
+        var foreign = CreateAccount(UserId.New());
+        var active = CreatePosition(account.Id, "ACTIVE", T0);
+        var unknown = CreatePosition(account.Id, "UNKNOWN", T0);
+        unknown.MarkUnknown(T0.AddMinutes(1));
+        var stale = CreatePosition(account.Id, "STALE", T0);
+        stale.RefreshFreshness(T0.AddMinutes(1), TimeSpan.Zero);
+        var closed = CreatePosition(account.Id, "CLOSED", T0);
+        closed.Close(T0.AddMinutes(1));
+        var foreignPosition = CreatePosition(foreign.Id, "FOREIGN", T0);
+        foreignPosition.Close(T0.AddMinutes(1));
+        await Persist(account, [active, unknown, stale, closed]);
+        await Persist(empty, []);
+        await Persist(foreign, [foreignPosition]);
+
+        var capture = new CommandCaptureInterceptor();
+        await using var context = CreateCapturedContext(capture);
+        var repository = new PositionReadRepository(context);
+
+        Assert.Equal(new PositionReadCounts(3, 1), await repository.GetCountsByAccountAsync(userId, account.Id));
+        var sql = Assert.Single(capture.Commands);
+        Assert.Contains("count(", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("user_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("exchange_account_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(new PositionReadCounts(0, 0), await repository.GetCountsByAccountAsync(userId, empty.Id));
+        Assert.Null(await repository.GetCountsByAccountAsync(userId, foreign.Id));
+        Assert.Null(await repository.GetCountsByAccountAsync(userId, ExchangeAccountId.New()));
+        Assert.Equal(new PositionReadCounts(0, 1), await repository.GetCountsByAccountAsync(foreign.UserId, foreign.Id));
+    }
+
+    [Fact]
     public async Task Market_valuation_inputs_are_user_scoped_unpaged_and_exclude_closed_positions()
     {
         var userId = UserId.New();
