@@ -264,6 +264,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import re
           from pathlib import Path
           from time import monotonic
           from urllib.parse import urlencode
@@ -328,7 +329,15 @@ jobs:
               marker = f"PR snapshot v1 {snapshot}"
               steps = [step for step in by_name["classify-changes"]["steps"]
                        if step["name"] == marker]
-              return len(steps) == 1 and steps[0]["conclusion"] == "success"
+              if len(steps) != 1 or steps[0]["conclusion"] != "success":
+                  return False
+              if ci_path == "ui-only":
+                  source_steps = [step for step in by_name["Full stack · Containers & E2E (PR)"]["steps"]
+                                  if step["name"].startswith("Backend image source v1 ")]
+                  source_pattern = r"Backend image source v1 (?:local|ready [a-f0-9]{64} [1-9][0-9]* [1-9][0-9]*) " + snapshot
+                  return (len(source_steps) == 1 and source_steps[0]["conclusion"] == "success"
+                          and re.fullmatch(source_pattern, source_steps[0]["name"]) is not None)
+              return True
 
           def find_source():
               # Серверный фильтр по статусу может пропустить завершённый успешный прогон, если запуски пересекаются по времени.
@@ -630,7 +639,21 @@ jobs:
           BUILDER_NAME: ${{ steps.buildx.outputs.name }}
         run: printf 'BUILDX_BUILDER=%s\n' "$BUILDER_NAME" >> "$GITHUB_ENV"
 
+      - name: Restore compatible backend image bundle
+        id: restore_bundle
+        if: github.event_name == 'pull_request' && needs['classify-changes'].outputs.ci_path == 'ui-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
+            trap 'docker logout ghcr.io' EXIT
+            python3 .github/scripts/restore-backend-image-bundle.py
+          else
+            echo "Backend image mode: local fallback (registry authentication unavailable)"
+          fi
+
       - name: Docker build API
+        if: env.BACKEND_BUNDLE_MANIFEST == ''
         uses: docker/build-push-action@v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -644,13 +667,16 @@ jobs:
           cache-to: type=gha,version=2,scope=its-api-linux-amd64-v1,mode=max,timeout=2m,ignore-error=true
 
       - name: Docker build Identity
+        if: env.BACKEND_BUNDLE_MANIFEST == ''
         run: docker buildx build --builder "$BUILDX_BUILDER" --load -f backend/src/Intelligence.TradeSystem.Identity/Dockerfile -t intelligence-trade-system-identity:ci backend
 
       - name: Docker build Identity migrations
+        if: env.BACKEND_BUNDLE_MANIFEST == ''
         run: docker buildx build --builder "$BUILDX_BUILDER" --load -f backend/src/Intelligence.TradeSystem.Identity.Migrations/Dockerfile -t intelligence-trade-system-identity-migrations:ci backend
 
       # BFF и frontend собираются из разных contexts: ни один image не может получить файлы другого.
       - name: Docker build BFF
+        if: env.BACKEND_BUNDLE_MANIFEST == ''
         run: docker buildx build --builder "$BUILDX_BUILDER" --load -f backend/src/Intelligence.TradeSystem.Bff/Dockerfile -t intelligence-trade-system-bff:ci backend
 
       - name: Docker build frontend
@@ -707,7 +733,17 @@ jobs:
           docker compose -f backend/compose.yaml exec -T postgres sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '\''tradesystem_identity'\''" | grep -q 1'
 
       - name: Start Compose authentication stack
-        run: docker compose -f backend/compose.yaml --profile ci up -d --build postgres identity-db-init identity-migrations identity api bff frontend auth-test-seeder
+        run: |
+          services=(postgres identity-db-init identity-migrations identity api bff frontend auth-test-seeder)
+          compose=(docker compose -f backend/compose.yaml)
+          if [[ -n "${BACKEND_BUNDLE_OVERLAY:-}" ]]; then
+            docker tag intelligence-trade-web:ci backend-frontend:latest
+            compose+=(-f "$BACKEND_BUNDLE_OVERLAY")
+            "${compose[@]}" --profile ci up -d --no-build "${services[@]}"
+            python3 .github/scripts/check-backend-bundle-compose.py "${compose[@]}" --profile ci
+          else
+            "${compose[@]}" --profile ci up -d --build "${services[@]}"
+          fi
 
       - name: Smoke test Compose OAuth/OIDC and protected API
         run: bash .github/scripts/compose-auth-smoke.sh
@@ -748,6 +784,7 @@ jobs:
         run: bash .github/scripts/frontend-public-scheme-smoke.sh
 
       - name: Build test-only realtime E2E driver
+        if: env.BACKEND_BUNDLE_MANIFEST == ''
         run: docker compose -f backend/compose.yaml --profile ci build realtime-e2e-driver
 
       - name: Browser E2E Web login, session and logout
@@ -758,6 +795,10 @@ jobs:
 
       - name: HTTPS BFF session cookie security gate
         run: bash .github/scripts/https-security-e2e.sh
+
+      - name: Backend image source v1 ${{ steps.restore_bundle.outputs.proof || 'local' }} ${{ needs['classify-changes'].outputs.snapshot }}
+        if: github.event_name == 'pull_request' && needs['classify-changes'].outputs.ci_path == 'ui-only'
+        run: echo "The tested backend image source is recorded."
 
       - name: Show Compose authentication logs on failure
         if: failure()
@@ -770,6 +811,10 @@ jobs:
   docker-build-pr:
     name: Full stack · Containers & E2E (PR)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     needs:
       - classify-changes
       - frontend

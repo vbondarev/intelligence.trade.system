@@ -21,6 +21,9 @@ export E2E_PASSWORD="$TRADE_WEB_DEV_PASSWORD"
 export WEB_BASE_URL=https://localtest.me:18994
 export IDENTITY_BASE_URL=https://localtest.me:18995
 compose=(docker compose -p "$project" -f "$repo_dir/backend/compose.yaml" -f "$repo_dir/backend/compose.https-security.yaml")
+if [[ -n "${BACKEND_BUNDLE_OVERLAY:-}" ]]; then
+  compose+=(-f "$BACKEND_BUNDLE_OVERLAY")
+fi
 proxy_pid=
 started=0
 cleanup() {
@@ -39,7 +42,12 @@ openssl pkcs12 -export -out "$cert_dir/identity.pfx" -inkey "$cert_dir/key.pem" 
 chmod a+rx "$cert_dir"
 chmod a+r "$cert_dir/identity.pfx"
 started=1
-"${compose[@]}" up -d --build
+if [[ -n "${BACKEND_BUNDLE_OVERLAY:-}" ]]; then
+  "${compose[@]}" up -d --no-build
+  python3 "$repo_dir/.github/scripts/check-backend-bundle-compose.py" "${compose[@]}"
+else
+  "${compose[@]}" up -d --build
+fi
 node "$web_dir/security-e2e/proxy.cjs" &
 proxy_pid=$!
 ready=0

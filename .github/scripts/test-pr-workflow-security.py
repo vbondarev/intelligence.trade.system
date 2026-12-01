@@ -406,7 +406,8 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                     "skipped", "cancelled-job", "missing-job", "duplicate", "in-progress", "failed", "cancelled",
                     "missing", "api-error")
         if route == "ui-only":
-            variants += ("backend-ran", "missing-pr-validation", "frontend-reused")
+            variants += ("backend-ran", "missing-pr-validation", "frontend-reused",
+                         "ready-bundle", "missing-bundle-proof", "stale-bundle-snapshot")
         for variant in variants:
             with self.subTest(variant=variant):
                 candidate = dict(run)
@@ -418,6 +419,11 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                     next(job for job in jobs if job["name"] == backend)["conclusion"] = (
                         "success" if variant == "backend-ran" else "skipped"
                     )
+                    if variant != "missing-bundle-proof":
+                        bundle_snapshot = "e" * 64 if variant == "stale-bundle-snapshot" else snapshot
+                        bundle = f"ready {'f' * 64} 42 1" if variant in {"ready-bundle", "stale-bundle-snapshot"} else "local"
+                        jobs[-1]["steps"] = [{"name": f"Backend image source v1 {bundle} {bundle_snapshot}",
+                                              "conclusion": "success"}]
                 if variant == "mixed-attempt":
                     jobs[-1]["run_attempt"] = 1
                 elif variant == "skipped":
@@ -459,8 +465,8 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
 
                 result = self._run_inline_python("Find a completed CI attempt for this snapshot", env,
                                                  open_url=api)
-                self.assertEqual(variant in {"exact", "mixed-history"}, "source_run=50" in result)
-                if variant in {"exact", "mixed-history"}:
+                self.assertEqual(variant in {"exact", "mixed-history", "ready-bundle"}, "source_run=50" in result)
+                if variant in {"exact", "mixed-history", "ready-bundle"}:
                     self.assertIn("source_attempt=2", result)
 
     def test_final_gate_rejects_stale_description_and_changed_snapshot(self) -> None:
