@@ -15,6 +15,7 @@ import {
   emptyTimelinePage,
   firstTimelinePage,
   timelinePageFixture,
+  timelineEvaluationItem,
   timelineRecommendationItem,
 } from '../test/positionFixtures';
 import { PositionTimeline } from './PositionTimeline';
@@ -33,7 +34,7 @@ vi.mock('../realtime/useRealtimeInvalidation', async () => {
     }, []);
   } };
 });
-import type { PositionTimelinePage } from './positionTypes';
+import type { PositionAssessment, PositionTimelinePage } from './positionTypes';
 
 const BASE = `/bff/me/positions/${POSITION_ID}/timeline?pageSize=25`;
 const FIRST_CURSOR = 'cursor+page/2==';
@@ -85,6 +86,26 @@ function renderTimeline(
   return { requests, onLogin, view };
 }
 
+function renderTimelineTab(routes: Record<string, RouteHandler>, updates = createAutoUpdates()) {
+  const requests = mockFetch(routes);
+  const onLogin = vi.fn();
+  const panel = (active: boolean, latestAssessment?: Pick<PositionAssessment, 'id' | 'evaluatedAt'>) => (
+    <AutoUpdatesContext.Provider value={updates}>
+      <div hidden={!active}>
+        <PositionTimeline
+          positionId={POSITION_ID}
+          settlementAsset="USDT"
+          onLogin={onLogin}
+          presentation={{ active, latestAssessment }}
+        />
+      </div>
+    </AutoUpdatesContext.Provider>
+  );
+  const view = render(panel(false));
+  return { requests, show: (active: boolean, latestAssessment?: Pick<PositionAssessment, 'id' | 'evaluatedAt'>) =>
+    view.rerender(panel(active, latestAssessment)) };
+}
+
 const toggle = () => screen.getByRole('button', { name: 'История позиции' });
 const events = () => within(screen.getByRole('list', { name: 'События истории позиции' })).getAllByRole('article');
 const summaries = () => events().map((article) => within(article).getByRole('heading', { level: 3 }).textContent);
@@ -98,6 +119,143 @@ const filter = (name: string) => screen.getByRole('checkbox', { name });
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe('PositionTimeline in the overview tab', () => {
+  it('loads only when activated, reuses cached pages and refreshes once after hidden invalidations', async () => {
+    const { show, requests } = renderTimelineTab({
+      [BASE]: page(firstTimelinePage()),
+      [MORE_URL]: page(continuationTimelinePage()),
+    });
+    const user = userEvent.setup();
+    await settle();
+    expect(requests).toHaveLength(0);
+
+    show(true);
+    await findEvents(3);
+    expect(screen.queryByRole('button', { name: 'История позиции' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    await findEvents(5);
+    show(false);
+    show(true);
+    await findEvents(5);
+    expect(requestUrls(requests)).toEqual([BASE, MORE_URL]);
+
+    show(false);
+    act(() => {
+      emitRealtime({ type: 'position.updated', positionId: POSITION_ID });
+      emitRealtime({ type: 'evaluation.updated', positionId: POSITION_ID });
+      emitRealtime({ type: 'recovery' });
+    });
+    await settle();
+    expect(requests).toHaveLength(2);
+
+    show(true);
+    await findEvents(3);
+    expect(requestUrls(requests)).toEqual([BASE, MORE_URL, BASE]);
+    expect(requests.every((request) => (request.init?.method ?? 'GET') === 'GET')).toBe(true);
+  });
+
+  it('aborts the pending first read when hidden and restarts it on a paused screen only upon activation', async () => {
+    const response = deferred<Response>();
+    const updates = createAutoUpdates();
+    await updates.toggle();
+    const { show, requests } = renderTimelineTab({
+      [BASE]: sequence(() => response.promise, page(firstTimelinePage())),
+    }, updates);
+
+    show(true);
+    await waitFor(() => expect(requests).toHaveLength(1));
+    show(false);
+    await waitFor(() => expect(requests[0]?.init?.signal?.aborted).toBe(true));
+    response.resolve(jsonResponse(continuationTimelinePage()));
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(updates.getSnapshot().mode).toBe('paused');
+
+    show(true);
+    await findEvents(3);
+    expect(requestUrls(requests)).toEqual([BASE, BASE]);
+  });
+
+  it('cancels a resume read when leaving the tab and keeps the cached continuation', async () => {
+    const response = deferred<Response>();
+    const updates = createAutoUpdates();
+    const { show, requests } = renderTimelineTab({
+      [BASE]: sequence(page(firstTimelinePage()), () => response.promise),
+      [MORE_URL]: page(continuationTimelinePage()),
+    }, updates);
+    show(true);
+    await findEvents(3);
+    act(() => { updates.toggle(); });
+    act(() => { updates.toggle(); });
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(updates.getSnapshot().mode).toBe('resuming');
+
+    show(false);
+    expect(updates.getSnapshot().mode).toBe('paused');
+    expect(requests[1]?.init?.signal?.aborted).toBe(true);
+    response.resolve(jsonResponse(emptyTimelinePage()));
+    await settle();
+    show(true);
+    await findEvents(3);
+    await userEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    await findEvents(5);
+    expect(requestUrls(requests)).toEqual([BASE, BASE, MORE_URL]);
+  });
+
+  it('expands a single row by keyboard and shows only changed snapshot fields', async () => {
+    const { show } = renderTimelineTab({ [BASE]: page(firstTimelinePage()) });
+    const user = userEvent.setup();
+    show(true);
+    const articles = await findEvents(3);
+    const change = within(articles[2]!).getByRole('button');
+    const recommendation = within(articles[0]!).getByRole('button');
+    expect(change).toHaveAttribute('aria-expanded', 'false');
+    const panel = document.getElementById(change.getAttribute('aria-controls')!);
+    expect(panel).not.toBeVisible();
+
+    change.focus();
+    await user.keyboard('{Enter}');
+    expect(change).toHaveFocus();
+    expect(panel).toBeVisible();
+    const table = within(articles[2]!).getByRole('table', { name: 'Изменившиеся параметры позиции' });
+    const size = within(table).getByRole('row', { name: /Размер/ });
+    expect(within(size).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['0,3', '0,1']);
+    expect(within(table).queryByRole('row', { name: /Средняя цена входа/ })).not.toBeInTheDocument();
+
+    await user.click(recommendation);
+    expect(change).toHaveAttribute('aria-expanded', 'false');
+    expect(recommendation).toHaveAttribute('aria-expanded', 'true');
+    await user.click(recommendation);
+    expect(recommendation).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('uses the exact associated assessment when available and updates a disclosed recommendation after pagination', async () => {
+    const assessmentTime = '2026-10-12T07:15:00Z';
+    const assessment = timelineEvaluationItem(assessmentTime);
+    const { show, requests } = renderTimelineTab({
+      [BASE]: page(timelinePageFixture([TIMELINE_RECOMMENDATION], FIRST_CURSOR)),
+      [MORE_URL]: page(timelinePageFixture([assessment])),
+    });
+    const user = userEvent.setup();
+    show(true, { id: 'unrelated-assessment', evaluatedAt: TIMELINE_RECOMMENDATION.occurredAt });
+    const article = (await findEvents(1))[0]!;
+    await user.click(within(article).getByRole('button'));
+    expect(within(article).getByText('Время связанной оценки недоступно')).toBeVisible();
+    expect(requestUrls(requests)).toEqual([BASE]);
+
+    show(true, { id: TIMELINE_RECOMMENDATION.recommendation!.assessmentId, evaluatedAt: assessmentTime });
+    expect(article.querySelector(`time[datetime="${assessmentTime}"]`)).toBeVisible();
+    show(true);
+    expect(within(article).getByText('Время связанной оценки недоступно')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Показать ещё' }));
+    await findEvents(2);
+    expect(article.querySelector(`time[datetime="${assessmentTime}"]`)).toBeVisible();
+    expect(within(article).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
+    expect(requestUrls(requests)).toEqual([BASE, MORE_URL]);
+  });
 });
 
 describe('PositionTimeline lazy loading', () => {

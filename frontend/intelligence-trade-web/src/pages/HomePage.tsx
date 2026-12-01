@@ -164,6 +164,7 @@ export function HomePage() {
   const tabbingThroughOverviewControls = useRef(false);
   const previewClose = useRef<HTMLButtonElement>(null);
   const [previewMeta, setPreviewMeta] = useState<HTMLSpanElement | null>(null);
+  const [previewActions, setPreviewActions] = useState<HTMLDivElement | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const positionsHeading = useRef<HTMLHeadingElement>(null);
   const positionsContainer = useRef<HTMLDivElement>(null);
@@ -772,6 +773,7 @@ export function HomePage() {
                 <header className="overview-preview-header">
                   <h2 id={previewTitleId} ref={previewHeading}>{activePreview.symbol}</h2>
                   <span className="overview-preview-meta" ref={setPreviewMeta} />
+                  <div className="overview-preview-actions" ref={setPreviewActions} />
                   <button
                     ref={previewClose}
                     type="button"
@@ -788,6 +790,8 @@ export function HomePage() {
                     requests={requests}
                     onAccessLost={handlePreviewAccessLoss}
                     previewMeta={previewMeta}
+                    previewActions={previewActions}
+                    view={filters.view}
                   />
                 </Suspense>
               </section>

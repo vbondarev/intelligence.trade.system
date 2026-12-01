@@ -4,6 +4,7 @@ import {
   ColorType,
   LineStyle,
   createChart,
+  type AutoscaleInfoProvider,
   type IChartApi,
   type ISeriesApi,
   type LogicalRange,
@@ -18,6 +19,7 @@ interface PositionChartProps {
   /** Позиция и интервал: при смене набора свечей масштаб подгоняется под новые данные. */
   dataKey: string;
   label: string;
+  presentation?: 'open-preview';
 }
 
 const COLORS = {
@@ -77,7 +79,8 @@ function viewDescription(view: ChartView | null) {
  * компонента и удаляется при unmount; данные и price lines обновляются без пересоздания chart.
  * Размер следует за контейнером через встроенный `ResizeObserver` (`autoSize`).
  */
-export function PositionChart({ candles, levels, dataKey, label }: PositionChartProps) {
+export function PositionChart({ candles, levels, dataKey, label, presentation }: PositionChartProps) {
+  const openPreview = presentation === 'open-preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -256,6 +259,42 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
 
   useEffect(() => {
     const series = seriesRef.current;
+    if (series === null || !openPreview) return;
+    series.applyOptions({ priceLineVisible: false, lastValueVisible: false });
+    return () => {
+      if (seriesRef.current === series) {
+        series.applyOptions({ priceLineVisible: true, lastValueVisible: true, autoscaleInfoProvider: undefined });
+      }
+    };
+  }, [openPreview]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (series === null || !openPreview) return;
+    const prices = levels.map(({ price }) => price).filter((price) => Number.isFinite(price) && price > 0);
+    const minLevel = Math.min(...prices);
+    const maxLevel = Math.max(...prices);
+    const autoscaleInfoProvider: AutoscaleInfoProvider = (original) => {
+      const info = original();
+      if (!info?.priceRange || prices.length === 0) return info;
+      return {
+        ...info,
+        priceRange: {
+          minValue: Math.min(info.priceRange.minValue, minLevel),
+          maxValue: Math.max(info.priceRange.maxValue, maxLevel),
+        },
+      };
+    };
+    series.applyOptions({ autoscaleInfoProvider });
+
+    // Пересчитываем действующий автомасштаб и сохраняем пользовательский диапазон.
+    const scale = chartRef.current?.priceScale('right');
+    if (scale?.options().autoScale) scale.setAutoScale(true);
+    publish.current();
+  }, [levels, openPreview]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
     const chart = chartRef.current;
     if (series === null || chart === null) {
       return;
@@ -372,6 +411,17 @@ export function PositionChart({ candles, levels, dataKey, label }: PositionChart
   return (
     <>
       <div ref={containerRef} className="position-chart" role="group" aria-label={label} />
+      {openPreview && levels.length > 0 && (
+        <ul className="position-chart-levels" role="list" aria-label="Ценовые уровни">
+          {levels.map(({ kind, title, price, color }) => (
+            <li key={kind}>
+              <span className="position-chart-level-color" style={{ backgroundColor: color }} aria-hidden="true" />
+              <span>{title}</span>
+              <strong>{formatChartPrice(price)}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="muted chart-attribution">
         <a href="https://www.tradingview.com/">Графики TradingView</a>{' '}
         <span lang="en">TradingView Lightweight Charts™ · Copyright © 2025 TradingView, Inc.</span>

@@ -169,6 +169,7 @@ export async function mockOverviewDesign(page: Page, status: 'current' | 'limite
   const xrp = positionFixture({
     id: 'xrp', exchangeAccountId: MAIN_ID, symbol: 'XRPUSDT', side: 'short', size: 170,
     averageEntryPrice: 0.9485, markPrice: 0.9570, positionValue: 163.20, unrealizedPnl: -8.24,
+    breakEvenPrice: 0.9479, stopLoss: 0.985, takeProfit: 0.9, liquidationPrice: 1.1,
   });
   const rows = [
     xrp,

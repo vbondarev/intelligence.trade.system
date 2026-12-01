@@ -10,6 +10,7 @@ const LEVEL_LABELS: Record<PriceLevelKind, string> = {
   liquidation: 'Ликвидация',
   support: 'Поддержка',
   resistance: 'Сопротивление',
+  lastPrice: 'Последняя цена',
 };
 
 interface PositionChartDataProps {

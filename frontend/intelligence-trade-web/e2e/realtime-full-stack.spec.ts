@@ -253,18 +253,16 @@ test('позиция обновляется через outbox и восстан�
     await updatedCard.click();
     await expect(page).toHaveURL(url.href);
     const preview = page.getByRole('region', { name: 'BTCUSDT', exact: true });
-    await preview.locator('summary').filter({ hasText: 'Рыночные данные и параметры' }).click();
-    const details = preview.getByRole('region', { name: 'Параметры позиции' });
-    const size = details.getByText('Размер', { exact: true }).locator('..').locator('dd');
+    await preview.getByText('Размер, плечо и безубыток', { exact: true }).click();
+    const size = preview.locator('.open-position-summary').getByText('Размер', { exact: true }).locator('..').locator('dd');
     await expect(size).toHaveText('2');
     const timelineName = /История позиции$/;
     const timeline = preview.getByRole('region', { name: timelineName });
-    const timelineToggle = timeline.getByRole('button', { name: timelineName });
-    const changedTimelineItem = timeline.getByRole('heading', { name: 'Размер позиции увеличился: 1 → 2', exact: true, level: 3 });
-    const recoveredTimelineItem = timeline.getByRole('heading', { name: 'Размер позиции увеличился: 2 → 3', exact: true, level: 3 });
-    await expect(timelineToggle).toBeVisible();
+    const timelineToggle = preview.getByRole('tab', { name: 'История' });
+    const changedTimelineItem = timeline.getByRole('button', { name: /Размер позиции увеличился: 1 → 2/ });
+    const recoveredTimelineItem = timeline.getByRole('button', { name: /Размер позиции увеличился: 2 → 3/ });
     await timelineToggle.click();
-    await expect(timelineToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(timelineToggle).toHaveAttribute('aria-selected', 'true');
     await expect(changedTimelineItem).toBeVisible();
     await expect(recoveredTimelineItem).toHaveCount(0);
 
@@ -313,7 +311,7 @@ test('позиция обновляется через outbox и восстан�
       startedAt >= onlineAt! && readyAtStart > beforeReady,
     ), { timeout: 30000 }).toBe(true);
     await expect(recoveredTimelineItem).toBeVisible({ timeout: 30000 });
-    await expect(timelineToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(timelineToggle).toHaveAttribute('aria-selected', 'true');
     await expect(size).toHaveText('3', { timeout: 30000 });
     expect(await page.evaluate(() => window.__realtimePageMarker)).toBe('position-document');
     expect(mutations).toEqual([]);

@@ -8,7 +8,7 @@ import { useRealtimeInvalidation } from '../realtime/useRealtimeInvalidation';
 import { TIMELINE_ITEM_TYPES, getPositionTimeline } from './positionApi';
 import { PositionTimelineItem } from './PositionTimelineItem';
 import { TIMELINE_FILTER_LABELS, timelineItemKey } from './positionTimelineFormatting';
-import type { PositionTimelineItem as TimelineItem, PositionTimelineItemType, PositionTimelinePage } from './positionTypes';
+import type { PositionAssessment, PositionTimelineItem as TimelineItem, PositionTimelineItemType, PositionTimelinePage } from './positionTypes';
 
 
 type LoadPhase = 'initial' | 'more' | 'refresh';
@@ -42,6 +42,7 @@ interface TimelineNotice {
 
 interface TimelineState {
   isOpen: boolean;
+  expandedItemKey: string | null;
   selectedTypes: readonly PositionTimelineItemType[];
   items: readonly TimelineItem[];
   nextCursor: string | null;
@@ -53,6 +54,7 @@ interface TimelineState {
 
 const INITIAL_STATE: TimelineState = {
   isOpen: false,
+  expandedItemKey: null,
   selectedTypes: TIMELINE_ITEM_TYPES,
   items: [],
   nextCursor: null,
@@ -70,6 +72,10 @@ interface PositionTimelineProps {
   captureSessionRead?: () => SessionReadContext;
   isPositionAccessible?: () => boolean;
   isPositionRevoked?: () => boolean;
+  presentation?: {
+    active: boolean;
+    latestAssessment?: Pick<PositionAssessment, 'id' | 'evaluatedAt'>;
+  };
 }
 
 // UI ветвится только по HTTP status и machine-readable code: title/detail не показываются.
@@ -118,13 +124,15 @@ function appendUnique(current: readonly TimelineItem[], page: readonly TimelineI
  * unmount отменяют прежний запрос, а его поздний ответ не применяется. Polling, sync и оценку
  * блок не запускает.
  */
-export function PositionTimeline({ positionId, settlementAsset, onLogin, captureSessionRead, isPositionAccessible, isPositionRevoked, heading: Heading = 'h2' }: PositionTimelineProps) {
+export function PositionTimeline({ positionId, settlementAsset, onLogin, captureSessionRead, isPositionAccessible, isPositionRevoked, heading: Heading = 'h2', presentation }: PositionTimelineProps) {
   const updates = useAutoUpdates();
   const titleId = useId();
   const contentId = useId();
   const filterHintId = useId();
   const [state, setState] = useState<TimelineState>(INITIAL_STATE);
   const [manualLoadStatus, setManualLoadStatus] = useState('');
+  const tabActive = presentation?.active;
+  const inTab = tabActive !== undefined;
   // После завершения сессии доступ восстанавливает только повторный вход: ни одна команда
   // блока больше не отправляет timeline-запрос.
   const sessionEnded = state.error?.notice.sessionEnded === true;
@@ -214,7 +222,7 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
         pending: { phase, source, generation: requestGeneration },
         error: null,
         // Cursor прежнего поколения не комбинируется со страницами нового.
-        ...(phase === 'more' ? {} : { nextCursor: null, hasMore: false }),
+        ...(!inTab && phase !== 'more' ? { nextCursor: null, hasMore: false } : {}),
       }));
     } else {
       // Recovery сохраняет видимый статус заменённого запроса и использует конечную анимацию.
@@ -293,7 +301,7 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
         if (!notice.sessionEnded) readDeferredInvalidation();
       },
     ).finally(() => schedulerSignal?.removeEventListener('abort', abortRequest));
-  }, [cancelActive, positionId, captureSessionRead, isPositionAccessible, updates]);
+  }, [cancelActive, positionId, captureSessionRead, isPositionAccessible, updates, inTab]);
 
   useEffect(() => {
     const scheduler = updates.createReader((signal, view) => {
@@ -322,26 +330,41 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
     }
   });
 
-  const handleToggleOpen = () => {
+  const setTimelineOpen = useCallback((open: boolean, apply: (update: () => void) => void) => {
+    if (open === isOpenRef.current) return;
     updates.cancelResume();
-    if (isOpenRef.current) {
-      isOpenRef.current = false;
+    isOpenRef.current = open;
+    if (!open) {
       realtimeRead.current?.supersedeExplicitRead();
       cancelActive();
-      setManualLoadStatus('');
       realtimeRead.current?.recover();
-      setState((current) => ({ ...current, isOpen: false, pending: null }));
+      apply(() => {
+        setManualLoadStatus('');
+        setState((current) => ({ ...current, isOpen: false, pending: null }));
+      });
       return;
     }
 
-    isOpenRef.current = true;
-    setState((current) => ({ ...current, isOpen: true }));
-    if ((!state.hasLoaded || invalidationVersion.current > appliedInvalidationVersion.current)
-      && state.error?.notice.canRetry !== false) {
-      setManualLoadStatus(state.hasLoaded ? 'Обновляем историю…' : 'Загружаем историю…');
+    if (!inTab) apply(() => setState((current) => ({ ...current, isOpen: true })));
+    const current = stateRef.current;
+    if ((!current.hasLoaded || invalidationVersion.current > appliedInvalidationVersion.current)
+      && current.error?.notice.canRetry !== false) {
+      apply(() => setManualLoadStatus(current.hasLoaded ? 'Обновляем историю…' : 'Загружаем историю…'));
       realtimeRead.current?.refresh();
     }
-  };
+  }, [cancelActive, inTab, updates]);
+
+  useEffect(() => {
+    if (tabActive === undefined) return;
+
+    // Сначала переключаем доступность reader для realtime, затем обновляем статус уже
+    // после смены вкладки. Устаревший статус не применяется после нового перехода.
+    let current = true;
+    setTimelineOpen(tabActive, (apply) => queueMicrotask(() => {
+      if (current) apply();
+    }));
+    return () => { current = false; };
+  }, [setTimelineOpen, tabActive]);
 
   const handleToggleType = (type: PositionTimelineItemType) => {
     const selected = state.selectedTypes.includes(type);
@@ -358,6 +381,7 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
     setState((current) => ({
       ...current,
       selectedTypes: nextTypes,
+      expandedItemKey: null,
       items: [],
       nextCursor: null,
       hasMore: false,
@@ -365,7 +389,7 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
       pending: null,
       error: null,
     }));
-    if (state.isOpen) {
+    if (isOpenRef.current) {
       setManualLoadStatus('Загружаем историю…');
       load('initial', nextTypes, null);
     }
@@ -402,7 +426,18 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
     handleRefresh();
   };
 
-  const { isOpen, selectedTypes, items, hasLoaded, pending, error } = state;
+  const { selectedTypes, items, hasLoaded, pending, error } = state;
+  const isOpen = tabActive ?? state.isOpen;
+  const assessments = new Map<string, string>();
+  if (presentation) {
+    if (presentation.latestAssessment) {
+      const { id, evaluatedAt } = presentation.latestAssessment;
+      assessments.set(id, evaluatedAt);
+    }
+    for (const item of items) {
+      if (item.type === 'evaluation') assessments.set(item.evaluation.id, item.evaluation.evaluatedAt);
+    }
+  }
   const canShowMore =
     hasLoaded && state.hasMore && state.nextCursor !== null && pending === null && error === null;
   const allTypesSelected = selectedTypes.length === TIMELINE_ITEM_TYPES.length;
@@ -418,15 +453,15 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
       <p className="screen-reader-only" role="status" aria-atomic="true">{manualLoadStatus}</p>
       <header className="position-timeline-header">
         <Heading id={titleId} className="section-title">
-          <button
+          {inTab ? 'История позиции' : <button
             type="button"
             className="position-timeline-toggle"
             aria-expanded={isOpen}
             aria-controls={contentId}
-            onClick={handleToggleOpen}
+            onClick={() => setTimelineOpen(!isOpenRef.current, (apply) => apply())}
           >
             История позиции
-          </button>
+          </button>}
         </Heading>
         {isOpen && !sessionEnded && (
           <button ref={refreshButton} type="button" className="button button-secondary" onClick={handleRefresh}>
@@ -484,11 +519,25 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
 
         {items.length > 0 && (
           <ol className="position-timeline-list" aria-label="События истории позиции">
-            {items.map((item) => (
-              <li key={timelineItemKey(item)}>
-                <PositionTimelineItem item={item} settlementAsset={settlementAsset} />
-              </li>
-            ))}
+            {items.map((item) => {
+              const key = timelineItemKey(item);
+              return (
+                <li key={key}>
+                  <PositionTimelineItem
+                    item={item}
+                    settlementAsset={settlementAsset}
+                    presentation={inTab ? {
+                      expanded: state.expandedItemKey === key,
+                      onToggle: () => setState((current) => ({
+                        ...current,
+                        expandedItemKey: current.expandedItemKey === key ? null : key,
+                      })),
+                      assessmentEvaluatedAt: item.type === 'recommendation' ? assessments.get(item.recommendation.assessmentId) : undefined,
+                    } : undefined}
+                  />
+                </li>
+              );
+            })}
           </ol>
         )}
 
@@ -528,6 +577,7 @@ function applyPage(
     return {
       ...current,
       items: page.items,
+      expandedItemKey: page.items.some((item) => timelineItemKey(item) === current.expandedItemKey) ? current.expandedItemKey : null,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
       hasLoaded: true,

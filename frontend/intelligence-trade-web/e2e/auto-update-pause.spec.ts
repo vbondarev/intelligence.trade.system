@@ -26,15 +26,17 @@ test('пауза сохраняется при переходе к позици�
   await expect(resume).toBeVisible();
   const card = page.getByRole('region', { name: 'BTCUSDT', exact: true });
   await expect(card.getByRole('heading', { name: 'BTCUSDT' })).toBeVisible();
-  await page.locator('summary').filter({ hasText: 'Рыночные данные и параметры' }).click();
-  const sizeValue = card.getByRole('region', { name: 'Параметры позиции' })
+  await card.getByText('Размер, плечо и безубыток', { exact: true }).click();
+  const sizeValue = card.locator('.open-position-summary')
     .getByText('Размер', { exact: true }).locator('..').locator('dd');
   await expect(sizeValue).toHaveText('0,15');
+  const market = card.getByRole('tab', { name: 'Рынок' });
+  await market.click();
   await page.getByText('Данные графика и ценовые уровни').click();
   const candles = page.getByRole('table', { name: /Свечи BTCUSDT/ });
   await expect(candles.getByRole('row')).toHaveCount(201);
+  await card.getByRole('tab', { name: 'История' }).click();
   const history = page.getByRole('region', { name: 'История позиции' });
-  await history.getByRole('button', { name: 'История позиции' }).click();
   await history.getByRole('button', { name: 'Показать ещё' }).click();
   await expect(history.getByRole('article')).toHaveCount(5);
   expect(timelineReads.some((url) => url.searchParams.has('cursor'))).toBe(true);
@@ -60,6 +62,7 @@ test('пауза сохраняется при переходе к позици�
   await page.keyboard.press('Enter');
   await expect(pause).toBeFocused();
   await expect(sizeValue).toHaveText('2');
+  await market.click();
   await expect(candles.getByRole('row')).toHaveCount(201);
 });
 
