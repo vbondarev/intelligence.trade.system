@@ -56,28 +56,30 @@ internal sealed class RealtimeTransportSignalState
     public void MarkPending(TransportSignal signal) =>
         SetConnectedForVersion(signal.Version, connected: false);
 
-    public bool IsSdkReconnectInProgress(DateTimeOffset now, TimeSpan staleAfter)
+    public DiscoverySnapshot CaptureForDiscovery()
     {
-        var latest = LatestSignal;
-        if (latest is null || latest.State.Status != RealtimeTransportStatus.ConnectionLost)
-        {
-            return false;
-        }
-
-        var age = now - latest.ReceivedAt;
-        return age >= TimeSpan.Zero && age < staleAfter;
+        // Считываем счётчики первыми, чтобы более позднее подтверждение не подменило сигнал.
+        var persistedVersion = Interlocked.Read(ref _persistedStateVersion);
+        var persistedRecoveryRequestCount = Interlocked.Read(ref _persistedRecoveryRequestCount);
+        return new DiscoverySnapshot(LatestSignal, persistedVersion, persistedRecoveryRequestCount);
     }
 
     public PendingTransportState? GetPending()
     {
         var latest = LatestSignal;
-        if (latest is null)
-        {
-            return null;
-        }
+        return latest is null
+            ? null
+            : GetPending(
+                latest,
+                Interlocked.Read(ref _persistedStateVersion),
+                Interlocked.Read(ref _persistedRecoveryRequestCount));
+    }
 
-        var persistedVersion = Interlocked.Read(ref _persistedStateVersion);
-        var persistedRecoveryRequestCount = Interlocked.Read(ref _persistedRecoveryRequestCount);
+    private static PendingTransportState? GetPending(
+        TransportSignal latest,
+        long persistedVersion,
+        long persistedRecoveryRequestCount)
+    {
         var recoveryRequestCount = Math.Max(
             0,
             latest.RecoveryRequestCount - persistedRecoveryRequestCount);
@@ -175,6 +177,33 @@ internal sealed class RealtimeTransportSignalState
 
     private static bool IsConnectedStatus(RealtimeTransportStatus status) =>
         status is RealtimeTransportStatus.Subscribed or RealtimeTransportStatus.Restored;
+
+    internal readonly record struct DiscoverySnapshot(
+        TransportSignal? Signal,
+        long PersistedVersion,
+        long PersistedRecoveryRequestCount)
+    {
+        public PendingTransportState? Pending => Signal is { } signal
+            ? GetPending(signal, PersistedVersion, PersistedRecoveryRequestCount)
+            : null;
+
+        public bool ShouldKeepSession(DateTimeOffset now, TimeSpan staleAfter)
+        {
+            if (Pending is not null)
+            {
+                return true;
+            }
+
+            if (Signal is not { } signal
+                || signal.State.Status is not (RealtimeTransportStatus.ConnectionLost or RealtimeTransportStatus.Restored))
+            {
+                return false;
+            }
+
+            var age = now - signal.ReceivedAt;
+            return age >= TimeSpan.Zero && age < staleAfter;
+        }
+    }
 
     internal sealed record TransportSignal(
         RealtimeTransportState State,

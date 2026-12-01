@@ -36,6 +36,40 @@ public sealed class ExchangeRealtimeObservationSupervisor(
             SingleWriter = false,
         });
 
+    internal enum Phase
+    {
+        BeforeSignalCapture,
+        AfterSignalCapture,
+        BeforeWorkerRead,
+        AfterWorkerAcknowledge,
+        BeforeDiscoverySchedule,
+        AfterDiscoverySchedule,
+        WorkerProcessed,
+    }
+
+    internal readonly record struct Checkpoint(
+        Phase Phase,
+        ExchangeAccountId? AccountId,
+        long? Generation,
+        long? SignalVersion,
+        bool HasScheduledWork);
+
+    internal Func<Checkpoint, CancellationToken, Task>? OnCheckpoint { get; set; }
+
+    private Task ReachCheckpointAsync(
+        Phase phase,
+        CancellationToken cancellationToken,
+        ActiveAccount? session = null,
+        long? signalVersion = null) =>
+        OnCheckpoint?.Invoke(
+            new Checkpoint(
+                phase,
+                session?.Key.ExchangeAccountId,
+                session?.Generation,
+                signalVersion,
+                phase == Phase.WorkerProcessed && session is { HasScheduledWork: true }),
+            cancellationToken) ?? Task.CompletedTask;
+
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         if (!settings.Enabled)
@@ -84,10 +118,11 @@ public sealed class ExchangeRealtimeObservationSupervisor(
                     exception.GetType().FullName);
             }
 
-            ScheduleAllActive();
-
             try
             {
+                await ReachCheckpointAsync(Phase.BeforeDiscoverySchedule, cancellationToken).ConfigureAwait(false);
+                ScheduleAllActive();
+                await ReachCheckpointAsync(Phase.AfterDiscoverySchedule, cancellationToken).ConfigureAwait(false);
                 await Task.Delay(
                         settings.AccountDiscoveryInterval,
                         timeProvider,
@@ -239,9 +274,18 @@ public sealed class ExchangeRealtimeObservationSupervisor(
             if (currentState is not null && currentState.Value.Generation == active.Generation)
             {
                 var now = timeProvider.GetUtcNow();
-                if (currentState.Value.IsTransportOperational(now, settings.HeartbeatStaleAfter)
-                    || active.HasPendingTransportState
-                    || active.IsSdkReconnectInProgress(now, settings.HeartbeatStaleAfter))
+                if (currentState.Value.IsTransportOperational(now, settings.HeartbeatStaleAfter))
+                {
+                    retries.Remove(key);
+                    return;
+                }
+
+                await ReachCheckpointAsync(Phase.BeforeSignalCapture, cancellationToken, active)
+                    .ConfigureAwait(false);
+                var snapshot = active.CaptureTransportForDiscovery();
+                await ReachCheckpointAsync(Phase.AfterSignalCapture, cancellationToken, active, snapshot.Signal?.Version)
+                    .ConfigureAwait(false);
+                if (snapshot.ShouldKeepSession(timeProvider.GetUtcNow(), settings.HeartbeatStaleAfter))
                 {
                     retries.Remove(key);
                     return;
@@ -536,6 +580,8 @@ public sealed class ExchangeRealtimeObservationSupervisor(
         CancellationToken cancellationToken)
     {
         var recoverySyncAttempted = false;
+        await ReachCheckpointAsync(Phase.BeforeWorkerRead, cancellationToken, session)
+            .ConfigureAwait(false);
         var pending = session.GetPendingTransportState();
         if (pending is not null)
         {
@@ -548,6 +594,8 @@ public sealed class ExchangeRealtimeObservationSupervisor(
             if (saved)
             {
                 session.AcknowledgeTransportState(pending);
+                await ReachCheckpointAsync(Phase.AfterWorkerAcknowledge, cancellationToken, session, pending.Version)
+                    .ConfigureAwait(false);
                 if (pending.State.RecoveryRequired || pending.RecoveryRequestCount > 0)
                 {
                     ExchangeRealtimeObservationTelemetry.RecordRecoveryRequested(
@@ -727,11 +775,15 @@ public sealed class ExchangeRealtimeObservationSupervisor(
                             session.Key.UserId.Value,
                             session.Key.ExchangeAccountId.Value,
                             exception.GetType().FullName);
+                        continue;
                     }
                     finally
                     {
                         session.MarkProcessed(observedWorkVersion);
                     }
+
+                    await ReachCheckpointAsync(Phase.WorkerProcessed, cancellationToken, session)
+                        .ConfigureAwait(false);
                 }
             }
         }
@@ -1100,13 +1152,11 @@ public sealed class ExchangeRealtimeObservationSupervisor(
         public bool IsGenerationFenced => Volatile.Read(ref _generationFenced) != 0;
         public long FencedGeneration => Interlocked.Read(ref _fencedGeneration);
         public bool IsReady => Volatile.Read(ref _ready) != 0;
+        public bool HasScheduledWork => Volatile.Read(ref _scheduled) != 0;
         public bool IsTransportConnected => !IsStopping && _transportState.IsConnected;
-        public bool HasPendingTransportState => _transportState.GetPending() is not null;
 
-        public bool IsSdkReconnectInProgress(DateTimeOffset now, TimeSpan staleAfter)
-        {
-            return _transportState.IsSdkReconnectInProgress(now, staleAfter);
-        }
+        public RealtimeTransportSignalState.DiscoverySnapshot CaptureTransportForDiscovery() =>
+            _transportState.CaptureForDiscovery();
 
         public void OnPosition(PrivatePositionObservation observation)
         {
