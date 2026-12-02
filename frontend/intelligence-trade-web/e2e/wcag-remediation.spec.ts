@@ -45,13 +45,20 @@ test('точные малые цены прокручиваются внутри
   const stopLossPrice = prefix + '2';
   const stopLoss = page.getByRole('row', { name: /^Stop Loss/ }).getByRole('cell');
   await expect(stopLoss).toHaveText(stopLossPrice);
+  await region.focus();
+  await region.press('ArrowRight');
+  await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  await page.goto(`/app?account=${MAIN_ID}`);
+  await page.getByRole('link', { name: /^BTCUSDT/ }).click();
+  await page.getByRole('tab', { name: 'Рынок' }).click();
+  await page.getByRole('button', { name: 'Действия графика' }).click();
+  await page.getByRole('menuitem', { name: 'Показать все уровни' }).click();
   await expect.poll(() => page.evaluate((label) => {
     const { chartPricePaints } = window as unknown as { chartPricePaints: Map<string, boolean> };
     return { painted: chartPricePaints.has('Stop Loss'), fits: chartPricePaints.get(label) };
   }, stopLossPrice)).toEqual({ painted: true, fits: true });
-  await region.focus();
-  await region.press('ArrowRight');
-  await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
