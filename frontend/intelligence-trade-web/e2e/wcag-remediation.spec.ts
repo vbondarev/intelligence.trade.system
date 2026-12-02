@@ -36,8 +36,7 @@ test('точные малые цены прокручиваются внутри
     }]),
   }));
   await loginThroughLanding(page);
-  await page.getByRole('link', { name: /^BTCUSDT/ }).click();
-  await page.getByRole('tab', { name: 'Рынок' }).click();
+  await page.goto('/app/positions/btc');
   await page.getByText('Данные графика и ценовые уровни', { exact: true }).click();
   const region = page.getByRole('region', { name: 'Таблица свечей' });
   const cells = region.getByRole('cell');

@@ -29,7 +29,10 @@ export function OpenPositionMarketChartControls({
   const lastMode = useRef<FullscreenMode>(null);
   const requestPending = useRef(false);
   const [mode, setMode] = useState<FullscreenMode>(null);
+  const menuAvailable = active && levelsAvailable;
 
+  // Скрытие меню завершает текущий сеанс, даже если свечи вернутся автоматически.
+  if (!menuAvailable && menuOpened) setMenuOpened(false);
 
   useEffect(() => {
     const element = workspace.current;
@@ -110,7 +113,7 @@ export function OpenPositionMarketChartControls({
     }
   }
 
-  const isMenuOpen = active && levelsAvailable && menuOpened;
+  const isMenuOpen = menuAvailable && menuOpened;
 
   function handleKey(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape' && isMenuOpen) {

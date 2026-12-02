@@ -1,8 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { candleFixture, candlesFixture, marketFixture, positionFixture } from '../src/test/positionFixtures';
 import { MAIN_ID, mockBusinessData, mockPositionPage } from './uiMock';
 
 async function openMarket(page: Page, missingFunding = false) {
+  let hub: WebSocketRoute | undefined;
+  let candlesAvailable = true;
   await mockBusinessData(page);
   await mockPositionPage(page);
   await page.route('**/bff/auth/session', route => route.fulfill({
@@ -13,7 +15,10 @@ async function openMarket(page: Page, missingFunding = false) {
   }));
   await page.routeWebSocket('**/bff/hubs/v1/updates', socket => {
     socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
+        socket.send('{}\u001e');
+        hub = socket;
+      }
     });
   });
   const market = marketFixture({ positionId: 'btc', symbol: 'XRPUSDT' });
@@ -31,18 +36,25 @@ async function openMarket(page: Page, missingFunding = false) {
       const open = 0.935 + Math.sin(index / 4) * 0.004;
       return { ...candleFixture(time), open, high: open + .002, low: open - .001, close: open + .001 };
     });
-    const items = missingFunding && interval === '4h' ? [] : samples;
+    const items = !candlesAvailable || (missingFunding && interval === '4h') ? [] : samples;
     return route.fulfill({ json: { ...candlesFixture(interval, items), symbol: 'XRPUSDT' } });
   });
   await page.goto(`/app?account=${MAIN_ID}`);
   await page.getByRole('link', { name: /^BTCUSDT/ }).click();
   await page.getByRole('tab', { name: 'Рынок' }).click();
-  return page.getByRole('tabpanel', { name: 'Рынок' });
+  return {
+    market: page.getByRole('tabpanel', { name: 'Рынок' }),
+    async refreshCandles(available: boolean) {
+      await expect.poll(() => hub !== undefined).toBe(true);
+      candlesAvailable = available;
+      hub?.send(JSON.stringify({ type: 1, target: 'bff.realtime.ready', arguments: [] }) + '\u001e');
+    },
+  };
 }
 
 test('данные XRP SHORT доступны на четырёх интервалах и сохраняются при развороте графика', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Проверка нативного полноэкранного режима выполняется в Chromium');
-  const market = await openMarket(page);
+  const { market } = await openMarket(page);
   const turn = market.getByRole('button', { name: 'На весь экран', exact: true });
   await expect(market.getByText('Funding Rate', { exact: true })).toBeVisible();
   await expect(market.getByText('0,0000 %')).toBeVisible();
@@ -104,7 +116,7 @@ test('при отказе fullscreen разворачивает график в 
     HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('Fullscreen unavailable'));
   });
   await page.setViewportSize({ width: 320, height: 740 });
-  const market = await openMarket(page, true);
+  const { market } = await openMarket(page, true);
   await expect(market.getByText('Нет данных', { exact: true })).toBeVisible();
   await market.getByRole('button', { name: '4 ч', exact: true }).click();
   await expect(market.getByText('Свечей для интервала 4 ч нет.')).toBeVisible();
@@ -121,4 +133,28 @@ test('при отказе fullscreen разворачивает график в 
   expect(await workspace.evaluate(element => element.getBoundingClientRect().width)).toBeLessThanOrEqual(320);
   await workspace.getByRole('button', { name: 'Выйти из полного экрана' }).click();
   await expect(turn).toBeFocused();
+});
+
+test('восстановление свечей оставляет меню закрытым и сохраняет фокус графика', async ({ page }) => {
+  const { market, refreshCandles } = await openMarket(page);
+  const actions = market.getByRole('button', { name: 'Действия графика' });
+  const menu = market.getByRole('menu');
+  const chart = market.getByRole('group', { name: /^Свечной график XRPUSDT/ });
+
+  await actions.press('Enter');
+  await expect(menu).toBeVisible();
+  await refreshCandles(false);
+  await expect(actions).toBeDisabled();
+  await expect(menu).toBeHidden();
+  await chart.focus();
+  await expect(chart).toBeFocused();
+
+  await refreshCandles(true);
+  await expect(actions).toBeEnabled();
+  await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu).toBeHidden();
+  await expect(chart).toBeFocused();
+
+  await actions.press('Enter');
+  await expect(menu.getByRole('menuitem', { name: 'Показать все уровни' })).toBeVisible();
 });
