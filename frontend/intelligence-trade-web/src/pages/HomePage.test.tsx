@@ -18,7 +18,7 @@ vi.mock('lightweight-charts', () => ({
   LineStyle: { Solid: 0, Dashed: 2 },
   createChart: () => ({
     addSeries: () => ({ setData: () => {}, applyOptions: () => {}, createPriceLine: () => ({}), removePriceLine: () => {} }),
-    timeScale: () => ({ fitContent: () => {}, getVisibleRange: () => null }),
+    timeScale: () => ({ fitContent: () => {}, getVisibleRange: () => null, getVisibleLogicalRange: () => null }),
     priceScale: () => ({ setAutoScale: () => {}, options: () => ({ autoScale: true }), getVisibleRange: () => null }),
     remove: () => {},
   }),

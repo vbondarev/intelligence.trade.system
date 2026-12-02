@@ -143,22 +143,14 @@ describe('PositionChart', () => {
     expect(within(legend).getByText('Последняя цена')).toBeVisible();
   });
 
-  it('размещает сводку сразу после полотна и перед настройками графика', () => {
+  it('даёт управление в открытой карточке через краткую справку', () => {
     chartFixture();
-    render(
-      <PositionChart
-        candles={candles}
-        levels={levels}
-        dataKey="btc:1h"
-        label="График позиции"
-        presentation="open-preview"
-        afterCanvas={<div>Рыночный контекст</div>}
-      />,
-    );
-
-    const chart = screen.getByRole('group', { name: 'График позиции' });
-    expect(chart.nextElementSibling).toHaveTextContent('Рыночный контекст');
-    expect(screen.getByText('Вид графика')).toBeVisible();
+    render(<PositionChart candles={candles} levels={levels} dataKey="btc:1h"
+      label="График позиции" presentation="open-preview" />);
+    expect(screen.queryByText('Вид графика')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'График позиции' })).toHaveAttribute('tabindex', '0');
+    fireEvent.click(screen.getByRole('button', { name: 'Управление графиком' }));
+    expect(screen.getByRole('button', { name: 'Увеличить масштаб времени' })).toBeVisible();
   });
 
   it('добавляет дальние уровни к авторанжу и сохраняет ручной диапазон при обновлении уровней', () => {
@@ -176,6 +168,8 @@ describe('PositionChart', () => {
       .at(-1);
     const base = { priceRange: { minValue: 90, maxValue: 110 }, margins: { above: 4, below: 2 } };
     const { rerender } = render(chart(previewLevels));
+    expect(provider()?.(() => base)).toEqual(base);
+    fireEvent.click(screen.getByRole('button', { name: 'Показать все уровни' }));
     expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 55, maxValue: 160 } });
     expect(provider()?.(() => null)).toBeNull();
     expect(provider()?.(() => ({ priceRange: null }))).toEqual({ priceRange: null });
@@ -188,10 +182,9 @@ describe('PositionChart', () => {
     expect(price.getVisibleRange()).toEqual(manual);
     expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
 
-    fireEvent.click(screen.getByText('Вид графика'));
-    fireEvent.click(screen.getByRole('button', { name: 'Автомасштаб цен' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуться к свечам' }));
     expect(price.setAutoScale).toHaveBeenCalledWith(true);
-    expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
+    expect(provider()?.(() => base)).toEqual(base);
   });
 
   it('публикует статус после отложенного восстановления диапазона, не создавая Undo', () => {

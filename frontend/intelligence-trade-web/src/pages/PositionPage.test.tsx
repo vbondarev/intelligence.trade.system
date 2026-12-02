@@ -41,7 +41,7 @@ vi.mock('lightweight-charts', () => ({
       createPriceLine: chart.createPriceLine,
       removePriceLine: chart.removePriceLine,
     }),
-    timeScale: () => ({ fitContent: chart.fitContent, getVisibleRange: () => null }),
+    timeScale: () => ({ fitContent: chart.fitContent, getVisibleRange: () => null, getVisibleLogicalRange: () => null }),
     priceScale: () => ({ setAutoScale: () => {}, options: () => ({ autoScale: true }), getVisibleRange: () => null }),
     remove: chart.remove,
   })),

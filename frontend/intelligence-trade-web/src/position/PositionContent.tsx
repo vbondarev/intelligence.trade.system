@@ -14,12 +14,13 @@ import { SIDE_LABELS, formatAssetAmount, formatNumber, formatSignedAssetAmount, 
 import type { PositionsView } from '../portfolio/portfolioTypes';
 import type { ExchangeAccount } from '../connections/connectionTypes';
 import { OpenPositionActions, OpenPositionAssessment, OpenPositionSummary, OpenPositionTime } from './OpenPositionPreview';
-import { PositionChart } from './PositionChart';
+import { PositionChart, type PositionChartLayout } from './PositionChart';
+import { OpenPositionMarketChartControls } from './OpenPositionMarketChartControls';
 import { PositionChartData } from './PositionChartData';
 import { toChartCandles, toPriceLevels, type ChartCandle } from './positionChartAdapter';
 import { PositionDetails } from './PositionDetails';
 import { PositionEvaluation } from './PositionEvaluation';
-import { PositionMarketContext } from './PositionMarketContext';
+import { OpenPositionMarketFacts, PositionMarketContext } from './PositionMarketContext';
 import { PositionRecommendation } from './PositionRecommendation';
 import { PositionTimeline } from './PositionTimeline';
 import {
@@ -156,6 +157,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const [hasOpenedDetails, setHasOpenedDetails] = useState(false);
   const [activeTab, setActiveTab] = useState<OpenPreviewTab>('summary');
   const [hasOpenedMarket, setHasOpenedMarket] = useState(false);
+  const chartLayout = useRef<PositionChartLayout>(null);
   const [position, setPosition] = useState<Load<Position> | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [market, setMarket] = useState<Load<PositionMarket> | null>(null);
@@ -569,60 +571,88 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       )}
     </>
   );
-  const marketDetails = (
+  const chartIntervals = (
+    <div className="segmented" role="group" aria-label="Интервал графика">
+      {CHART_INTERVALS.map((option) => (
+        <button
+          key={option}
+          type="button"
+          className="segmented-option"
+          aria-pressed={option === interval}
+          onClick={() => onIntervalChange(option)}
+        >
+          {intervalLabels[option]}
+        </button>
+      ))}
+    </div>
+  );
+  const chartStatus = (
     <>
-      <section className={openPreview ? 'chart-panel open-position-chart-panel' : 'panel chart-panel'} aria-labelledby={chartTitleId}>
-        <header className="chart-header">
-          {openPreview ? (
-            <div>
-              <SectionHeading id={chartTitleId} className="section-title">График позиции</SectionHeading>
-              {symbol && <p className="open-position-chart-caption">{previewQuoteAsset ? `${symbol} · ${previewQuoteAsset}` : symbol}</p>}
-            </div>
-          ) : <SectionHeading id={chartTitleId} className="section-title">График</SectionHeading>}
-          <div className="segmented" role="group" aria-label="Интервал графика">
-            {CHART_INTERVALS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className="segmented-option"
-                aria-pressed={option === interval}
-                onClick={() => onIntervalChange(option)}
-              >
-                {intervalLabels[option]}
-              </button>
-            ))}
+      {currentCandles === null && <StatusMessage kind="loading" text="Загружаем свечи…" />}
+      {currentCandles?.error && <NoticeMessage notice={currentCandles.error} onLogin={login} onRetry={() => candlesRead.current?.refresh()} />}
+      {currentCandles?.value && chartCandles.length === 0 && (
+        <p className="muted">Свечей для интервала {intervalLabels[interval]} нет.</p>
+      )}
+    </>
+  );
+  const chart = (
+    <PositionChart
+      candles={chartCandles}
+      levels={levels}
+      dataKey={candlesKey}
+      label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
+      presentation={chartPresentation}
+      layout={openPreview ? chartLayout : undefined}
+    />
+  );
+  const chartData = (
+    <PositionChartData
+      symbol={symbol ?? 'Позиция'}
+      interval={interval}
+      candles={chartCandles}
+      levels={levels}
+      loading={currentCandles === null}
+      dataUnavailable={currentCandles?.error != null && currentCandles.value === null}
+      showingPreviousData={currentCandles?.error != null && currentCandles.value !== null}
+      levelsIncomplete={currentPosition === null || currentMarket === null || currentPosition.error !== null || currentMarket.error !== null}
+      presentation={chartPresentation}
+    />
+  );
+  const marketDetails = openPreview ? (
+    <>
+      <OpenPositionMarketChartControls
+        active={activeTab === 'market'}
+        titleId={chartTitleId}
+        positionId={id}
+        heading={(
+          <div>
+            <SectionHeading id={chartTitleId} className="section-title">График позиции</SectionHeading>
+            {symbol && <p className="open-position-chart-caption">{previewQuoteAsset ? `${symbol} · ${previewQuoteAsset}` : symbol}</p>}
           </div>
+        )}
+        intervals={chartIntervals}
+        facts={<OpenPositionMarketFacts market={marketValue} />}
+        data={chartData}
+        preserveView={() => chartLayout.current?.capture()}
+        restoreView={() => chartLayout.current?.restore()}
+      >
+        {chartStatus}
+        {hasOpenedMarket && chart}
+      </OpenPositionMarketChartControls>
+      {marketContext}
+    </>
+  ) : (
+    <>
+      <section className="panel chart-panel" aria-labelledby={chartTitleId}>
+        <header className="chart-header">
+          <SectionHeading id={chartTitleId} className="section-title">График</SectionHeading>
+          {chartIntervals}
         </header>
-        {currentCandles === null && (
-          <StatusMessage kind="loading" text="Загружаем свечи…" />
-        )}
-        {currentCandles?.error && <NoticeMessage notice={currentCandles.error} onLogin={login} onRetry={() => candlesRead.current?.refresh()} />}
-        {currentCandles?.value && chartCandles.length === 0 && (
-          <p className="muted">Свечей для интервала {intervalLabels[interval]} нет.</p>
-        )}
-        {(openPreview ? hasOpenedMarket : !preview || hasOpenedDetails) && (
-          <PositionChart
-            candles={chartCandles}
-            levels={levels}
-            dataKey={candlesKey}
-            label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
-            presentation={chartPresentation}
-            afterCanvas={openPreview ? marketContext : undefined}
-          />
-        )}
-        <PositionChartData
-          symbol={symbol ?? 'Позиция'}
-          interval={interval}
-          candles={chartCandles}
-          levels={levels}
-          loading={currentCandles === null}
-          dataUnavailable={currentCandles?.error != null && currentCandles.value === null}
-          showingPreviousData={currentCandles?.error != null && currentCandles.value !== null}
-          levelsIncomplete={currentPosition === null || currentMarket === null || currentPosition.error !== null || currentMarket.error !== null}
-          presentation={chartPresentation}
-        />
+        {chartStatus}
+        {(!preview || hasOpenedDetails) && chart}
+        {chartData}
       </section>
-      {!openPreview && marketContext}
+      {marketContext}
     </>
   );
 

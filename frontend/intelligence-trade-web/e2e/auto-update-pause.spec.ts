@@ -32,9 +32,10 @@ test('пауза сохраняется при переходе к позици�
   await expect(sizeValue).toHaveText('0,15');
   const market = card.getByRole('tab', { name: 'Рынок' });
   await market.click();
-  await page.getByText('Данные графика и ценовые уровни').click();
+  await card.getByRole('button', { name: 'Данные свечей' }).click();
   const candles = page.getByRole('table', { name: /Свечи BTCUSDT/ });
   await expect(candles.getByRole('row')).toHaveCount(201);
+  await page.getByRole('dialog', { name: 'Данные свечей' }).getByRole('button', { name: 'Закрыть' }).click();
   await card.getByRole('tab', { name: 'История' }).click();
   const history = page.getByRole('region', { name: 'История позиции' });
   await history.getByRole('button', { name: 'Показать ещё' }).click();

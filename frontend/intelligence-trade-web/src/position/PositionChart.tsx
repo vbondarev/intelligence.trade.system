@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import {
   CandlestickSeries,
   ColorType,
@@ -20,7 +20,12 @@ interface PositionChartProps {
   dataKey: string;
   label: string;
   presentation?: 'open-preview';
-  afterCanvas?: ReactNode;
+  layout?: Ref<PositionChartLayout>;
+}
+
+export interface PositionChartLayout {
+  capture: () => void;
+  restore: () => void;
 }
 
 const COLORS = {
@@ -43,6 +48,7 @@ type ViewSnapshot = {
   logical: LogicalRange | null;
   revision: number;
   manualTime: boolean;
+  allLevels: boolean;
 };
 
 function readView(chart: IChartApi): ChartView {
@@ -65,6 +71,21 @@ function restoreView(chart: IChartApi, snapshot: ViewSnapshot, revision: number)
   price.setAutoScale(view.auto);
 }
 
+type TimeDirection = 'back' | 'forward' | 'in' | 'out';
+
+function changeTimeRange(chart: IChartApi, count: number, direction: TimeDirection) {
+  const scale = chart.timeScale();
+  const range = scale?.getVisibleLogicalRange();
+  if (!range || count < 2) return false;
+  const available = count - 1;
+  const width = Math.max(1, Math.min(available, range.to - range.from));
+  const target = Math.max(1, Math.min(available, width * (direction === 'in' ? 0.67 : direction === 'out' ? 1.5 : 1)));
+  const step = direction === 'back' ? -width / 2 : direction === 'forward' ? width / 2 : 0;
+  const from = Math.max(0, Math.min(available - target, range.from + step + (width - target) / 2));
+  scale.setVisibleLogicalRange({ from, to: from + target });
+  return true;
+}
+
 const utc = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
 function viewDescription(view: ChartView | null) {
@@ -80,13 +101,22 @@ function viewDescription(view: ChartView | null) {
  * компонента и удаляется при unmount; данные и price lines обновляются без пересоздания chart.
  * Размер следует за контейнером через встроенный `ResizeObserver` (`autoSize`).
  */
-export function PositionChart({ candles, levels, dataKey, label, presentation, afterCanvas }: PositionChartProps) {
+export function PositionChart({ candles, levels, dataKey, label, presentation, layout }: PositionChartProps) {
   const openPreview = presentation === 'open-preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceBase = useRef(100);
   const [view, setView] = useState<ChartView | null>(null);
+  const [help, setHelp] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const allLevels = useRef(false);
+  const candleCount = useRef(0);
+  const transition = useRef<{ key: string | null; snapshot: ViewSnapshot } | null>(null);
+  const lastView = useRef<typeof transition.current>(null);
+  const layoutFrame = useRef(0);
+  const discardGesture = useRef<() => void>(() => {});
+  const resetLevelMode = useRef<(all: boolean) => void>(() => {});
   const [undo, setUndo] = useState<ViewSnapshot | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [timeError, setTimeError] = useState('');
@@ -97,11 +127,52 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
   const revision = useRef(0);
   const publish = useRef<(announce?: boolean) => void>(() => {});
 
+  useImperativeHandle(layout, () => ({
+    capture() {
+      if (chartRef.current) transition.current = { key: key.current, snapshot: readSnapshot(chartRef.current) };
+    },
+    restore() {
+      const captured = transition.current ?? lastView.current;
+      transition.current = null;
+      cancelAnimationFrame(layoutFrame.current);
+      layoutFrame.current = requestAnimationFrame(() => {
+        layoutFrame.current = requestAnimationFrame(() => {
+          const chart = chartRef.current;
+          if (!chart || !captured || key.current !== captured.key || !candles.length) return;
+          const snapshot = captured.snapshot;
+          const saved = snapshot.view.time;
+          if (snapshot.revision !== revision.current && saved) {
+            const from = Math.max(saved.from, candles[0]!.time) as UTCTimestamp;
+            const to = Math.min(saved.to, candles[candles.length - 1]!.time) as UTCTimestamp;
+            restoreView(chart, {
+              ...snapshot,
+              logical: null,
+              view: { ...snapshot.view, time: from <= to ? { from, to } : null },
+            }, revision.current);
+          } else {
+            restoreView(chart, snapshot, revision.current);
+          }
+          manualTime.current = snapshot.manualTime;
+          publish.current();
+        });
+      });
+    },
+  }));
+
+  function readSnapshot(chart: IChartApi): ViewSnapshot {
+    return {
+      view: readView(chart),
+      logical: chart.timeScale().getVisibleLogicalRange(),
+      revision: revision.current,
+      manualTime: manualTime.current,
+      allLevels: allLevels.current,
+    };
+  }
+
   useEffect(() => {
-    const container = containerRef.current;
-    if (container === null) {
-      return;
-    }
+    const element = containerRef.current;
+    if (element === null) return;
+    const container = element;
 
     const chart = createChart(container, {
       autoSize: true,
@@ -116,7 +187,11 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
         horzLines: { color: COLORS.grid },
       },
       rightPriceScale: { borderColor: COLORS.border },
-      timeScale: { borderColor: COLORS.border, timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: COLORS.border, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: openPreview },
+      ...(openPreview && {
+        handleScroll: { mouseWheel: false },
+        handleScale: { mouseWheel: false, axisDoubleClickReset: { price: false, time: true } },
+      }),
       crosshair: {
         vertLine: { labelBackgroundColor: COLORS.crosshairLabel },
         horzLine: { labelBackgroundColor: COLORS.crosshairLabel },
@@ -147,7 +222,9 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
     publish.current = (announce = false) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const current = readView(chart);
+        const snapshot = readSnapshot(chart);
+        const current = snapshot.view;
+        lastView.current = { key: key.current, snapshot };
         setView(current);
         if (announce) setAnnouncement(viewDescription(current));
       });
@@ -156,12 +233,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
       if (before && gestureKey === key.current) return;
       gestureId += 1;
       cancelAnimationFrame(restoreFrame);
-      before = {
-        view: readView(chart),
-        logical: chart.timeScale().getVisibleLogicalRange(),
-        revision: revision.current,
-        manualTime: manualTime.current,
-      };
+      before = readSnapshot(chart);
       gestureKey = key.current;
     }
     function finish(cancelled = false) {
@@ -175,13 +247,17 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
         if (!previous || chartRef.current !== chart || key.current !== previousKey) return;
         if (cancelled) {
           const restoredRevision = revision.current;
+          allLevels.current = previous.allLevels;
+          setShowAll(previous.allLevels);
           restoreView(chart, previous, restoredRevision);
           manualTime.current = previous.manualTime;
           // Lightweight Charts применяет диапазон в своём кадре отрисовки.
           restoreFrame = requestAnimationFrame(() => {
             if (gestureId !== completedGesture || chartRef.current !== chart ||
                 key.current !== previousKey || revision.current !== restoredRevision) return;
-            const restored = readView(chart);
+            const snapshot = readSnapshot(chart);
+            const restored = snapshot.view;
+            lastView.current = { key: key.current, snapshot };
             setView(restored);
             setAnnouncement(viewDescription(restored));
           });
@@ -195,6 +271,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
         if (!changed) return;
         if (movedTime) manualTime.current = true;
         setUndo(previous);
+        lastView.current = { key: key.current, snapshot: readSnapshot(chart) };
         setView(next);
         setAnnouncement(viewDescription(next));
       });
@@ -213,24 +290,56 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
       clearTimeout(wheelTimer);
       finish(true);
     }
-    function wheel() {
+    function chartArea(event: MouseEvent) {
+      const bounds = container.getBoundingClientRect();
+      if (event.clientY < bounds.top || event.clientY >= bounds.bottom - chart.timeScale().height()) return null;
+      if (event.clientX < bounds.left || event.clientX >= bounds.right) return null;
+      return event.clientX >= bounds.right - chart.priceScale('right').width() ? 'price' : 'plot';
+    }
+    function wheel(event: WheelEvent) {
+      if (openPreview) {
+        if (event.ctrlKey || event.metaKey || !event.deltaY || candleCount.current < 2 || chartArea(event) !== 'plot') return;
+        if (!chart.timeScale().getVisibleLogicalRange()) return;
+        event.preventDefault();
+      }
       begin();
+      if (openPreview) changeTimeRange(chart, candleCount.current, event.deltaY < 0 ? 'in' : 'out');
       clearTimeout(wheelTimer);
       wheelTimer = setTimeout(() => { if (pointers.size === 0) finish(); }, 120);
     }
-    function doubleClick() {
+    discardGesture.current = () => {
+      gestureId += 1;
+      cancelAnimationFrame(gestureFrame);
+      cancelAnimationFrame(restoreFrame);
+      clearTimeout(wheelTimer);
+      before = null;
+      setUndo(null);
+    };
+    resetLevelMode.current = on => {
+      discardGesture.current();
+      allLevels.current = on;
+      setShowAll(on);
+      chart.priceScale('right').setAutoScale(true);
+      publish.current(true);
+    };
+    function doubleClick(event: MouseEvent) {
+      if (openPreview) {
+        if (chartArea(event) === 'price' && candleCount.current > 0) resetLevelMode.current(false);
+        return;
+      }
       if (gestureFrame !== 0) return;
       begin();
       finish();
     }
     container.addEventListener('pointerdown', pointerDown, true);
-    container.addEventListener('wheel', wheel, { capture: true, passive: true });
+    container.addEventListener('wheel', wheel, { capture: true, passive: !openPreview });
     container.addEventListener('dblclick', doubleClick, true);
     window.addEventListener('pointerup', pointerUp, true);
     window.addEventListener('pointercancel', pointerCancel, true);
 
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(layoutFrame.current);
       cancelAnimationFrame(gestureFrame);
       cancelAnimationFrame(restoreFrame);
       clearTimeout(wheelTimer);
@@ -243,7 +352,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
       chartRef.current = null;
       chart.remove();
     };
-  }, []);
+  }, [openPreview]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -277,7 +386,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
     const maxLevel = Math.max(...prices);
     const autoscaleInfoProvider: AutoscaleInfoProvider = (original) => {
       const info = original();
-      if (!info?.priceRange || prices.length === 0) return info;
+      if (!allLevels.current || !info?.priceRange || prices.length === 0) return info;
       return {
         ...info,
         priceRange: {
@@ -305,8 +414,10 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
     const previous = sameKey && manualTime.current ? readView(chart).time : null;
     key.current = dataKey;
     revision.current += 1;
+    candleCount.current = candles.length;
     series.setData([...candles]);
     if (!sameKey) {
+      allLevels.current = false;
       manualTime.current = false;
       chart.priceScale('right').setAutoScale(true);
     }
@@ -323,6 +434,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
     publish.current();
     if (!sameKey) {
       const reset = requestAnimationFrame(() => {
+        setShowAll(false);
         setUndo(null);
         setAnnouncement('');
         setTimeError('');
@@ -360,17 +472,53 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
     };
   }, [levels]);
 
-  function changeTime(direction: 'back' | 'forward' | 'in' | 'out') {
-    const scale = chartRef.current?.timeScale();
-    const range = scale?.getVisibleLogicalRange();
-    if (!scale || !range || candles.length < 2) return;
-    const available = candles.length - 1;
-    const width = Math.max(1, Math.min(available, range.to - range.from));
-    const target = Math.max(1, Math.min(available, width * (direction === 'in' ? 0.67 : direction === 'out' ? 1.5 : 1)));
-    const step = direction === 'back' ? -width / 2 : direction === 'forward' ? width / 2 : 0;
-    const from = Math.max(0, Math.min(available - target, range.from + step + (width - target) / 2));
-    scale.setVisibleLogicalRange({ from, to: from + target });
+  function changeTime(direction: TimeDirection) {
+    const chart = chartRef.current;
+    if (!chart || !changeTimeRange(chart, candles.length, direction)) return;
+    if (openPreview) discardGesture.current();
     manualTime.current = true;
+    publish.current(true);
+  }
+
+  function zoomPrice(factor: number) {
+    if (!candles.length) return;
+    const scale = chartRef.current?.priceScale('right');
+    const range = scale?.getVisibleRange();
+    if (!scale || !range) return;
+    const center = range.from + (range.to - range.from) / 2;
+    const half = (range.to - range.from) * factor / 2;
+    const from = center - half;
+    const to = center + half;
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
+    discardGesture.current();
+    scale.setVisibleRange({ from, to });
+    publish.current(true);
+  }
+
+  function handleChartKeys(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+    switch (event.key) {
+      case 'ArrowLeft': changeTime('back'); break;
+      case 'ArrowRight': changeTime('forward'); break;
+      case '+': case '=': changeTime('in'); break;
+      case '-': case '−': changeTime('out'); break;
+      case 'ArrowUp': zoomPrice(.8); break;
+      case 'ArrowDown': zoomPrice(1.25); break;
+      case '0': if (candles.length) resetLevelMode.current(false); break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+
+  function applyUndo() {
+    const chart = chartRef.current;
+    if (!chart || !undo) return;
+    discardGesture.current();
+    allLevels.current = undo.allLevels;
+    setShowAll(undo.allLevels);
+    restoreView(chart, undo, revision.current);
+    manualTime.current = undo.manualTime;
+    setUndo(null);
     publish.current(true);
   }
 
@@ -411,8 +559,32 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
   const atEnd = !view?.time || view.time.to >= (candles.at(-1)?.time ?? -Infinity);
   return (
     <>
-      <div ref={containerRef} className="position-chart" role="group" aria-label={label} />
-      {afterCanvas}
+      <div ref={containerRef} className="position-chart" role="group" aria-label={label}
+        tabIndex={openPreview ? 0 : undefined} onKeyDown={openPreview ? handleChartKeys : undefined} />
+      {openPreview && (
+        <div className="open-position-chart-toolbar">
+          <button type="button" className="button button-secondary" disabled={!candles.length || !levels.length}
+            aria-pressed={showAll} onClick={() => resetLevelMode.current(!allLevels.current)}>
+            {showAll ? 'Вернуться к свечам' : 'Показать все уровни'}
+          </button>
+          <button type="button" className="button button-secondary" aria-expanded={help}
+            aria-controls={id + '-chart-help'} onClick={() => setHelp(value => !value)}>Управление графиком</button>
+          <div id={id + '-chart-help'} hidden={!help} className="open-position-chart-help">
+            <p>Перетащите график или используйте ← / → для сдвига. Колесо, два пальца или + / − меняют масштаб времени.</p>
+            <p>Перетащите правую шкалу или используйте ↑ / ↓ для масштаба цены. Двойной клик по шкале или 0 сбрасывает масштаб цены.</p>
+            <div className="open-position-chart-toolbar">
+              <button type="button" className="button button-secondary" disabled={atStart} onClick={() => changeTime('back')}>Раньше</button>
+              <button type="button" className="button button-secondary" disabled={atEnd} onClick={() => changeTime('forward')}>Позже</button>
+              <button type="button" className="button button-secondary" disabled={candles.length < 2} onClick={() => changeTime('in')}>Увеличить масштаб времени</button>
+              <button type="button" className="button button-secondary" disabled={candles.length < 2} onClick={() => changeTime('out')}>Уменьшить масштаб времени</button>
+              <button type="button" className="button button-secondary" disabled={!view?.price} onClick={() => zoomPrice(.8)}>Увеличить масштаб цены</button>
+              <button type="button" className="button button-secondary" disabled={!view?.price} onClick={() => zoomPrice(1.25)}>Уменьшить масштаб цены</button>
+              <button type="button" className="button button-secondary" disabled={!view?.price} onClick={() => resetLevelMode.current(false)}>Сбросить масштаб цены</button>
+              <button type="button" className="button button-secondary" disabled={!undo} onClick={applyUndo}>Отменить изменение вида</button>
+            </div>
+          </div>
+        </div>
+      )}
       {openPreview && levels.length > 0 && (
         <ul className="position-chart-levels" role="list" aria-label="Ценовые уровни">
           {levels.map(({ kind, title, price, color }) => (
@@ -428,7 +600,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
         <a href="https://www.tradingview.com/">Графики TradingView</a>{' '}
         <span lang="en">TradingView Lightweight Charts™ · Copyright © 2025 TradingView, Inc.</span>
       </p>
-      <details className={openPreview ? 'chart-controls open-position-disclosure' : 'chart-controls'}>
+      {!openPreview && <details className="chart-controls">
         <summary>Вид графика</summary>
         <p>{viewDescription(view)}</p>
         {candles.length < 2 && <p>Для прокрутки и масштаба нужны как минимум две свечи.</p>}
@@ -478,7 +650,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, a
             publish.current(true);
           }}>Отменить изменение вида</button>
         </div>
-      </details>
+      </details>}
       <p className="sr-only chart-view-status" role="status">{announcement}</p>
     </>
   );

@@ -1,0 +1,94 @@
+import { expect, test, type Page } from '@playwright/test';
+import { candleFixture, candlesFixture, marketFixture, positionFixture } from '../src/test/positionFixtures';
+import { MAIN_ID, mockBusinessData, mockPositionPage } from './uiMock';
+
+async function openMarket(page: Page, missingFunding = false) {
+  await mockBusinessData(page);
+  await mockPositionPage(page);
+  await page.route('**/bff/auth/session', route => route.fulfill({
+    json: { authenticated: true, user: { userId: 'market-test', subject: 'market-test' } },
+  }));
+  const market = marketFixture({ positionId: 'btc', symbol: 'XRPUSDT' });
+  await page.route('**/bff/me/positions/btc/market', route => missingFunding
+    ? route.fulfill({ status: 503 })
+    : route.fulfill({ json: { ...market, derivatives: { ...market.derivatives, fundingRate: 0 } } }));
+  await page.route('**/bff/me/positions/btc', route => route.fulfill({
+    json: positionFixture({ id: 'btc', symbol: 'XRPUSDT', side: 'short', liquidationPrice: 139.78232036, averageEntryPrice: 0.935 }),
+  }));
+  await page.route('**/bff/me/positions/btc/candles?*', route => {
+    const interval = new URL(route.request().url()).searchParams.get('interval') ?? '1h';
+    const minutes = { '15m': 15, '1h': 60, '4h': 240, '1d': 1440 }[interval] ?? 60;
+    const samples = Array.from({ length: 80 }, (_, index) => {
+      const time = new Date(Date.UTC(2026, 9, 12) - (79 - index) * minutes * 60_000).toISOString();
+      const open = 0.935 + Math.sin(index / 4) * 0.004;
+      return { ...candleFixture(time), open, high: open + .002, low: open - .001, close: open + .001 };
+    });
+    const items = missingFunding && interval === '4h' ? [] : samples;
+    return route.fulfill({ json: { ...candlesFixture(interval, items), symbol: 'XRPUSDT' } });
+  });
+  await page.goto(`/app?account=${MAIN_ID}`);
+  await page.getByRole('link', { name: /^BTCUSDT/ }).click();
+  await page.getByRole('tab', { name: 'Рынок' }).click();
+  return page.getByRole('tabpanel', { name: 'Рынок' });
+}
+
+test('данные XRP SHORT доступны на четырёх интервалах и сохраняются при развороте графика', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Проверка нативного полноэкранного режима выполняется в Chromium');
+  const market = await openMarket(page);
+  const turn = market.getByRole('button', { name: 'На весь экран', exact: true });
+  await expect(market.getByText('Funding Rate', { exact: true })).toBeVisible();
+  await expect(market.getByText('0,0000 %')).toBeVisible();
+  await expect(market.getByText(/Следующее начисление/)).toBeVisible();
+  await expect(market.getByText('Вид графика', { exact: true })).toHaveCount(0);
+  await expect(market.getByText('Данные графика и ценовые уровни', { exact: true })).toHaveCount(0);
+  const dataButton = market.getByRole('button', { name: 'Данные свечей' });
+  for (const [interval, label] of [['15m', '15 мин'], ['1h', '1 ч'], ['4h', '4 ч'], ['1d', '1 д']]) {
+    await market.getByRole('button', { name: label, exact: true }).click();
+    await expect(market.getByRole('button', { name: 'Показать все уровни' })).toBeEnabled();
+    await dataButton.click();
+    const data = market.getByRole('dialog', { name: 'Данные свечей' });
+    await expect(data.getByRole('table', { name: `Свечи XRPUSDT, ${interval}, UTC` }).getByRole('row')).toHaveCount(81);
+    await expect(data.getByRole('row', { name: /Ликвидация/ })).toContainText('139,78232036');
+    await data.getByRole('button', { name: 'Закрыть' }).click();
+    await expect(dataButton).toBeFocused();
+  }
+  const chart = market.getByRole('group', { name: /^Свечной график XRPUSDT/ });
+  await chart.press('+');
+  await chart.press('ArrowUp');
+  await turn.click();
+  const exit = market.getByRole('button', { name: 'Выйти из полного экрана' });
+  await expect(exit).toBeFocused();
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+  await dataButton.click();
+  await page.keyboard.press('Escape');
+  await expect(dataButton).toBeFocused();
+  await exit.press('Escape');
+  await expect(turn).toBeFocused();
+  await expect(market.getByRole('button', { name: '1 д', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await turn.click();
+  await expect(exit).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(turn).toBeFocused();
+});
+
+test('при отказе fullscreen разворачивает график в приложении и различает пустые свечи и недоступный рынок', async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('Fullscreen unavailable'));
+  });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const market = await openMarket(page, true);
+  await expect(market.getByText('Нет данных', { exact: true })).toBeVisible();
+  await market.getByRole('button', { name: '4 ч', exact: true }).click();
+  await expect(market.getByText('Свечей для интервала 4 ч нет.')).toBeVisible();
+  const turn = market.getByRole('button', { name: 'На весь экран', exact: true });
+  await turn.click();
+  const workspace = market.getByRole('dialog', { name: 'График позиции' });
+  await expect(workspace).toHaveAttribute('data-chart-fullscreen', 'fallback');
+  await workspace.getByRole('button', { name: 'Данные свечей' }).click();
+  const data = workspace.getByRole('dialog', { name: 'Данные свечей' });
+  await expect(data.getByText('Свечей для выбранного интервала нет.')).toBeVisible();
+  expect(await data.evaluate(element => element.getBoundingClientRect().width)).toBeLessThanOrEqual(320);
+  await data.getByRole('button', { name: 'Закрыть' }).click();
+  await workspace.getByRole('button', { name: 'Выйти из полного экрана' }).click();
+  await expect(turn).toBeFocused();
+});
