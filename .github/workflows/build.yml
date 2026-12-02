@@ -186,7 +186,7 @@ jobs:
           if [[ "$docs_only" == true ]]; then
             emit_route docs "All changed paths are in the documentation/instructions whitelist."
           elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
-            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a04-flr && "$PILOT_BASE" == validation/278-a04-flr-base ]]; then
+            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a05-flr && "$PILOT_BASE" == validation/278-a05-flr-base ]]; then
               case "$GITHUB_RUN_ATTEMPT" in
                 1|2|7|9) mode=F ;;
                 3|5|10) mode=L ;;
@@ -196,10 +196,10 @@ jobs:
               echo "pilot_mode=$mode" >> "$GITHUB_OUTPUT"
               echo "ITS278 F/L/R mode=$mode head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
               if [[ "$mode" == F ]]; then
-                emit_route full "A-04 full control on an otherwise ui-only change."
+                emit_route full "A-05 full control on an otherwise ui-only change."
                 exit 0
               fi
-            elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a04-fallback && "$PILOT_BASE" == validation/278-a04-fallback-base ]]; then
+            elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a05-fallback && "$PILOT_BASE" == validation/278-a05-fallback-base ]]; then
               echo "pilot_mode=fallback" >> "$GITHUB_OUTPUT"
             fi
             emit_route ui-only "All changes are additions or modifications to eligible UI files."
