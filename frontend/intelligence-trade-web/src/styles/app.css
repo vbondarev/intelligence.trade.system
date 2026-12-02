@@ -2023,3 +2023,54 @@ h3.position-timeline-summary {
     padding: var(--space-8);
   }
 }
+
+.open-position-chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.open-position-market-facts {
+  margin-block: var(--space-3);
+}
+
+.open-position-market-facts .market-captured {
+  margin: 0 0 var(--space-2);
+}
+
+.open-position-market-facts .open-position-next-funding {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-small);
+  font-weight: 400;
+}
+
+.open-position-chart-panel .position-chart:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 2px;
+}
+
+.open-position-chart-panel[data-chart-fullscreen],
+.open-position-chart-panel:fullscreen {
+  box-sizing: border-box;
+  overflow: auto;
+  background: var(--color-background);
+  color: var(--color-text);
+  padding: var(--space-4);
+}
+
+.open-position-chart-panel[data-chart-fullscreen='fallback'] {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overscroll-behavior: contain;
+}
+
+body:has([data-chart-fullscreen='fallback']) {
+  overflow: hidden;
+}
+
+.open-position-chart-panel[data-chart-fullscreen] .position-chart,
+.open-position-chart-panel:fullscreen .position-chart {
+  height: clamp(15.75rem, 64dvh, 48rem);
+}

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { marketFixture } from '../test/positionFixtures';
-import { PositionMarketContext } from './PositionMarketContext';
+import { OpenPositionMarketFacts, PositionMarketContext } from './PositionMarketContext';
 import type { MarketTimeframe } from './positionTypes';
 
 const normalize = (value: string) => value.replace(/\s/g, ' ');
@@ -38,14 +38,14 @@ describe('PositionMarketContext', () => {
   it('показывает три главных показателя единого снимка и сохраняет дополнительные данные в раскрытиях', async () => {
     const market = marketFixture();
     const user = userEvent.setup();
-    render(<PositionMarketContext market={market} heading="h3" presentation="open-preview" />);
+    render(<><OpenPositionMarketFacts market={market} /><PositionMarketContext market={market} heading="h3" presentation="open-preview" /></>);
 
     const region = screen.getByRole('region', { name: 'Рыночный контекст' });
-    expect(region.querySelector('time')).toHaveAttribute('datetime', market.capturedAt);
+    expect(screen.getByText('Снимок рынка:').querySelector('time')).toHaveAttribute('datetime', market.capturedAt);
     expect(valueOf('Последняя цена')).toBe('61 000');
     expect(valueOf('Изменение за 24 ч')).toBe('−1,25 %');
-    expect(valueOf('Funding')).toBe('+0,01 %');
-    expect(within(region).getAllByText('Funding', { selector: 'dt' })).toHaveLength(1);
+    expect(valueOf('Funding Rate')).toBe('+0,01 %');
+    expect(within(region).queryByText('Funding Rate')).not.toBeInTheDocument();
     expect(within(region).getByText('15m', { selector: 'h4' })).not.toBeVisible();
 
     const trends = within(region).getByText('Тренды и индикаторы', { selector: 'summary' });
@@ -63,6 +63,20 @@ describe('PositionMarketContext', () => {
     expect(derivatives.parentElement).toHaveAttribute('open');
     expect(valueOf('Open Interest')).toBe('52 тыс.');
     expect(valueOf('Дисбаланс стакана 5 / 10 / 20')).not.toBe('');
+  });
+
+  it.each([
+    [0.0001, '+0,01 %'],
+    [-0.0001, '−0,01 %'],
+    [0, '0,0000 %'],
+    [null, 'Нет данных'],
+  ])('показывает Funding Rate %s как %s', (rate, expected) => {
+    const market = marketFixture();
+    render(<OpenPositionMarketFacts market={rate === null ? null : {
+      ...market, derivatives: { ...market.derivatives, fundingRate: rate, nextFundingTime: null },
+    }} />);
+    expect(valueOf('Funding Rate')).toBe(expected);
+    expect(screen.queryByText(/Следующее начисление/)).not.toBeInTheDocument();
   });
 
   it.each([

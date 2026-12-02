@@ -165,7 +165,7 @@ test('компоновка открытой карточки во всех вк�
   await market.press('Enter');
   const marketPanel = card.getByRole('tabpanel', { name: 'Рынок' });
   await expect(marketPanel.getByText('Изменение за 24 ч', { exact: true })).toBeVisible();
-  await expect(marketPanel.getByText('Funding', { exact: true })).toBeVisible();
+  await expect(marketPanel.getByText('Funding Rate', { exact: true })).toBeVisible();
   await expect(marketPanel.locator('canvas').first()).toBeVisible();
   await capture('market');
   await marketPanel.getByRole('button', { name: '4 ч' }).click();

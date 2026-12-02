@@ -723,16 +723,16 @@ for (const viewport of viewports) {
     await expect(page.getByRole('button', { name: 'Оценить позицию' })).toBeEnabled();
     await expectNoHorizontalScroll(page);
 
-    await page.getByText('Данные графика и ценовые уровни').focus();
-    await page.keyboard.press('Enter');
-    const candlesTable = page.getByRole('table', { name: /Свечи BTCUSDT, 1h, UTC/ });
-    await expect(candlesTable.getByRole('row')).toHaveCount(201);
-    await expect(page.getByRole('rowheader', { name: 'Цена входа' })).toBeVisible();
+    await chart.focus();
+    await expect(chart).toBeFocused();
+    const levels = page.getByRole('list', { name: 'Ценовые уровни' });
+    await expect(levels.getByText('Цена входа', { exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: /Свечи BTCUSDT/ })).toHaveCount(0);
 
     await page.getByRole('button', { name: '4 ч' }).click();
     await expect(page).not.toHaveURL(/interval=4h/);
     await expect(page.getByRole('group', { name: /интервал 4 ч$/ })).toBeVisible();
-    await expect(page.getByRole('table', { name: /Свечи BTCUSDT, 4h, UTC/ }).getByRole('row')).toHaveCount(201);
+    await expect(page.getByRole('button', { name: 'Действия графика' })).toBeEnabled();
     await summary.click();
     await expect(chart).not.toBeVisible();
     await market.click();

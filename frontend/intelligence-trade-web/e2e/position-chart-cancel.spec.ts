@@ -39,19 +39,21 @@ async function buildFixture() {
   return script.code;
 }
 
-async function openChart(page: Page, script: string) {
-  await page.route(fixtureUrl, (route) => route.fulfill({
+async function openChart(page: Page, script: string, preview = false) {
+  const url = preview ? fixtureUrl + '?preview' : fixtureUrl;
+  await page.route(url, (route) => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Проверка графика</title>' +
-      '<style>body{font:14px sans-serif}.position-chart{width:900px;height:360px}</style>' +
+      '<style>body{font:14px sans-serif}.position-chart{width:900px;height:360px}[data-chart-fullscreen] .position-chart{width:100%;height:520px}[data-chart-fullscreen=fallback]{position:fixed;inset:0}</style>' +
       '<div id="root"></div><script type="module" src="/chart.js"></script></html>',
   }));
   await page.route(`${fixtureUrl}chart.js`, (route) => route.fulfill({ contentType: 'text/javascript', body: script }));
-  await page.goto(fixtureUrl);
-  await page.getByText('Вид графика', { exact: true }).click();
+  await page.goto(url);
+  if (!preview) await page.getByText('Вид графика', { exact: true }).click();
   await expect.poll(async () => (await readChart(page))?.logical ?? null).not.toBeNull();
   const initial = await appliedChart(page);
-  await page.getByRole('button', { name: 'Увеличить масштаб времени' }).click();
+  if (preview) await page.getByRole('group', { name: 'График позиции' }).press('+');
+  else await page.getByRole('button', { name: 'Увеличить масштаб времени' }).click();
   await expect.poll(async () => (await appliedChart(page)).time).not.toEqual(initial.time);
   const before = await appliedChart(page);
   await expectStatus(page, before);
@@ -154,5 +156,91 @@ test.describe('Отмена масштаба графика', () => {
     await undo.click();
     await expectRestored(page, original);
     await expect(undo).toBeDisabled();
+  });
+  for (const all of [false, true]) {
+    test(`отмена touch-жеста сохраняет обе шкалы и режим уровней (${all})`, async ({ page }) => {
+      await openChart(page, script, true);
+      if (all) {
+        await page.getByRole('button', { name: 'Действия графика' }).click();
+        await page.getByRole('menuitem', { name: 'Показать все уровни' }).click();
+        await expect.poll(async () => (await appliedChart(page)).price.to).toBeGreaterThan(139);
+      }
+      const before = await appliedChart(page);
+      const pinch = await pinchOn(page);
+      await pinch(before, 'touchCancel');
+      await expectRestored(page, before);
+      await expect(page.getByRole('button', { name: 'Отменить изменение вида' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Действия графика' }).click();
+      await expect(page.getByRole('menuitem', { name: all ? 'Вернуться к свечам' : 'Показать все уровни' })).toBeVisible();
+    });
+  }
+
+  test('режим XRP SHORT масштабирует по свечам, включает далёкие уровни и обрабатывает wheel и сброс', async ({ page }) => {
+    await openChart(page, script, true);
+    const chart = page.getByRole('group', { name: 'График позиции' });
+    await chart.scrollIntoViewIfNeeded();
+    const before = await appliedChart(page);
+    expect(before.price.to).toBeLessThan(1);
+    expect(before.price.from).toBeGreaterThan(.90);
+    expect(before.price.to - before.price.from).toBeLessThan(.06);
+    const legend = await page.getByRole('list', { name: 'Ценовые уровни' }).innerText();
+    const bounds = (await chart.boundingBox())!;
+    const plot = { x: bounds.width / 2, y: 100 };
+    const axis = { x: bounds.width - 8, y: 100 };
+    const menu = page.getByRole('button', { name: 'Действия графика' });
+    await menu.click();
+    await page.getByRole('menuitem', { name: 'Показать все уровни' }).click();
+    await expect.poll(async () => (await appliedChart(page)).price.to).toBeGreaterThan(139);
+    await expect.poll(async () => (await appliedChart(page)).price.from).toBeLessThan(.18);
+    await chart.dblclick({ position: plot });
+    await menu.click();
+    const back = page.getByRole('menuitem', { name: 'Вернуться к свечам' });
+    await expect(back).toBeVisible();
+    await back.press('Escape');
+    await chart.dblclick({ position: axis });
+    await expect.poll(async () => (await appliedChart(page)).price.to).toBeLessThan(1);
+    expect(await page.getByRole('list', { name: 'Ценовые уровни' }).innerText()).toBe(legend);
+
+    const current = await appliedChart(page);
+    const handled = await chart.evaluate((element, point) => {
+      const rect = element.getBoundingClientRect();
+      return [false, true].map(metaKey => {
+        const event = new WheelEvent('wheel', { deltaY: -100, clientX: rect.x + point.x,
+          clientY: rect.y + point.y, bubbles: true, cancelable: true, ctrlKey: !metaKey, metaKey });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    }, plot);
+    expect(handled).toEqual([false, false]);
+    expect((await appliedChart(page)).time).toEqual(current.time);
+    await page.mouse.move(bounds.x + plot.x, bounds.y + plot.y);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await appliedChart(page)).time).not.toEqual(current.time);
+    const pointer = { x: bounds.x + axis.x, y: bounds.y + axis.y };
+    const price = (await appliedChart(page)).price;
+    await page.mouse.move(pointer.x, pointer.y);
+    await page.mouse.down();
+    await page.mouse.move(pointer.x, pointer.y + 55, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => (await appliedChart(page)).price).not.toEqual(price);
+    await chart.press('0');
+    await expect.poll(async () => (await appliedChart(page)).auto).toBe(true);
+  });
+  test('полноэкранный режим сохраняет фактические диапазоны и ручные изменения внутри него', async ({ page }) => {
+    await openChart(page, script, true);
+    const chart = page.getByRole('group', { name: 'График позиции' });
+    await chart.press('ArrowUp');
+    await expect.poll(async () => (await appliedChart(page)).auto).toBe(false);
+    const manual = await appliedChart(page);
+    await page.getByRole('button', { name: 'На весь экран' }).click();
+    const exit = page.getByRole('button', { name: 'Выйти из полного экрана' });
+    await expect(exit).toBeFocused();
+    await expectRestored(page, manual);
+    await chart.press('ArrowUp');
+    await expect.poll(async () => (await appliedChart(page)).price).not.toEqual(manual.price);
+    const changed = await appliedChart(page);
+    await exit.click();
+    await expect(page.getByRole('button', { name: 'На весь экран' })).toBeFocused();
+    await expectRestored(page, changed);
   });
 });

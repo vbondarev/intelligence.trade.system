@@ -90,6 +90,47 @@ function TimeframeCard({ label, timeframe }: { label: string; timeframe: MarketT
   );
 }
 
+export function OpenPositionMarketFacts({ market }: { market: PositionMarket | null }) {
+  const price = market?.price;
+  const change = price?.price24hChangePct;
+  const funding = market?.derivatives.fundingRate;
+  const nextFundingTime = market?.derivatives.nextFundingTime;
+  return (
+    <div className="open-position-market-facts">
+      {market && (
+        <p className="muted market-captured">
+          Снимок рынка: <time dateTime={market.capturedAt}>{formatTimestamp(market.capturedAt)}</time>
+        </p>
+      )}
+      <dl className="overview-preview-metrics">
+        {price && change !== undefined && (
+          <>
+            <div className="metric">
+              <dt>Последняя цена</dt>
+              <dd>{formatPrice(price.lastPrice)}</dd>
+            </div>
+            <div className="metric">
+              <dt>Изменение за 24 ч</dt>
+              <dd className={change > 0 ? 'value-positive' : change < 0 ? 'value-negative' : undefined}>
+                {formatSignedFraction(change)}
+              </dd>
+            </div>
+          </>
+        )}
+        <div className="metric">
+          <dt>Funding Rate</dt>
+          <dd>{funding === undefined ? 'Нет данных' : funding === 0 ? '0,0000 %' : formatFundingRate(funding)}</dd>
+          {nextFundingTime && (
+            <dd className="muted open-position-next-funding">
+              Следующее начисление: <time dateTime={nextFundingTime}>{formatTimestamp(nextFundingTime)}</time>
+            </dd>
+          )}
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 /**
  * Публичный рыночный контекст инструмента. Показатели рассчитаны backend и отображаются как
  * есть; момент снимка `capturedAt` не связан с моментом оценки позиции.
@@ -150,7 +191,7 @@ export function PositionMarketContext({ market, heading: Heading = 'h2', present
   );
   const derivativeMetrics = (
     <>
-      {derivatives.nextFundingTime !== null && (
+      {!openPreview && derivatives.nextFundingTime !== null && (
         <div>
           <dt>Следующий funding</dt>
           <dd>
@@ -220,14 +261,7 @@ export function PositionMarketContext({ market, heading: Heading = 'h2', present
   if (openPreview) {
     return (
       <section className="open-position-market-context" aria-labelledby={titleId}>
-        <header className="open-position-market-heading">
-          {title}
-          {captured}
-        </header>
-        <dl className="overview-preview-metrics">
-          {priceMetrics}
-          {funding}
-        </dl>
+        {title}
         <details className="open-position-disclosure">
           <summary>Тренды и индикаторы</summary>
           <dl className="overview-preview-metrics">{priceRange}</dl>

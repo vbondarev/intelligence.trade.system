@@ -1,7 +1,8 @@
+import { createRef } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createChart, type AutoscaleInfoProvider, type CandlestickSeriesPartialOptions, type UTCTimestamp } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PositionChart } from './PositionChart';
+import { PositionChart, type PositionChartLayout } from './PositionChart';
 import type { PriceLevel } from './positionChartAdapter';
 
 vi.mock('lightweight-charts', () => ({
@@ -143,22 +144,13 @@ describe('PositionChart', () => {
     expect(within(legend).getByText('Последняя цена')).toBeVisible();
   });
 
-  it('размещает сводку сразу после полотна и перед настройками графика', () => {
+  it('сохраняет фокус графика и убирает отдельную справку во встроенной карточке', () => {
     chartFixture();
-    render(
-      <PositionChart
-        candles={candles}
-        levels={levels}
-        dataKey="btc:1h"
-        label="График позиции"
-        presentation="open-preview"
-        afterCanvas={<div>Рыночный контекст</div>}
-      />,
-    );
-
-    const chart = screen.getByRole('group', { name: 'График позиции' });
-    expect(chart.nextElementSibling).toHaveTextContent('Рыночный контекст');
-    expect(screen.getByText('Вид графика')).toBeVisible();
+    render(<PositionChart candles={candles} levels={levels} dataKey="btc:1h"
+      label="График позиции" presentation="open-preview" />);
+    expect(screen.queryByText('Вид графика')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'График позиции' })).toHaveAttribute('tabindex', '0');
+    expect(screen.queryByRole('button', { name: 'Управление графиком' })).not.toBeInTheDocument();
   });
 
   it('добавляет дальние уровни к авторанжу и сохраняет ручной диапазон при обновлении уровней', () => {
@@ -167,8 +159,9 @@ describe('PositionChart', () => {
       { kind: 'liquidation', title: 'Ликвидация', price: 55, color: '#fb923c', dashed: false },
       { kind: 'takeProfit', title: 'Take Profit', price: 160, color: '#4ade80', dashed: false },
     ];
+    const layout = createRef<PositionChartLayout>();
     const chart = (levels: PriceLevel[]) => (
-      <PositionChart candles={candles} levels={levels} dataKey="btc:1h" label="График позиции" presentation="open-preview" />
+      <PositionChart candles={candles} levels={levels} dataKey="btc:1h" label="График позиции" presentation="open-preview" layout={layout} />
     );
     const provider = () => series.applyOptions.mock.calls
       .map(([options]) => options.autoscaleInfoProvider)
@@ -176,6 +169,8 @@ describe('PositionChart', () => {
       .at(-1);
     const base = { priceRange: { minValue: 90, maxValue: 110 }, margins: { above: 4, below: 2 } };
     const { rerender } = render(chart(previewLevels));
+    expect(provider()?.(() => base)).toEqual(base);
+    act(() => layout.current?.toggleLevels());
     expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 55, maxValue: 160 } });
     expect(provider()?.(() => null)).toBeNull();
     expect(provider()?.(() => ({ priceRange: null }))).toEqual({ priceRange: null });
@@ -188,10 +183,9 @@ describe('PositionChart', () => {
     expect(price.getVisibleRange()).toEqual(manual);
     expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
 
-    fireEvent.click(screen.getByText('Вид графика'));
-    fireEvent.click(screen.getByRole('button', { name: 'Автомасштаб цен' }));
+    act(() => layout.current?.toggleLevels());
     expect(price.setAutoScale).toHaveBeenCalledWith(true);
-    expect(provider()?.(() => base)).toEqual({ ...base, priceRange: { minValue: 44, maxValue: 160 } });
+    expect(provider()?.(() => base)).toEqual(base);
   });
 
   it('публикует статус после отложенного восстановления диапазона, не создавая Undo', () => {
