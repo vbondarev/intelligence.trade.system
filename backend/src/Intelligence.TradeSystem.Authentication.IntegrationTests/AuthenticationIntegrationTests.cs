@@ -630,9 +630,12 @@ public sealed partial class AuthenticationIntegrationTests(
     {
         var tokenA = await IssueAccessTokenAsync();
         var tokenB = await IssueAccessTokenAsync(SecondUsername, SecondPassword);
-        await using var connectionA = CreateUpdatesConnection(tokenA.AccessToken);
-        await using var connectionA2 = CreateUpdatesConnection(tokenA.AccessToken);
-        await using var connectionB = CreateUpdatesConnection(tokenB.AccessToken);
+        using var root = Fixture.CreateApiFactory();
+        using var host = CreateRegistrationHost(root);
+        var registration = host.Services.GetRequiredService<SignalRRegistrationLifetimeManager>();
+        await using var connectionA = CreateUpdatesConnection(tokenA.AccessToken, testServer: host.Server);
+        await using var connectionA2 = CreateUpdatesConnection(tokenA.AccessToken, testServer: host.Server);
+        await using var connectionB = CreateUpdatesConnection(tokenB.AccessToken, testServer: host.Server);
         var receivedA = new TaskCompletionSource<ExchangeAccountUpdatedMessageV1>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var receivedA2 = new TaskCompletionSource<ExchangeAccountUpdatedMessageV1>(
@@ -649,9 +652,12 @@ public sealed partial class AuthenticationIntegrationTests(
         connectionB.On<ExchangeAccountUpdatedMessageV1>(
             RealtimeEventNames.ExchangeAccountUpdated,
             message => receivedB.TrySetResult(message));
-        await connectionA.StartAsync();
-        await connectionA2.StartAsync();
-        await connectionB.StartAsync();
+        await connectionA.StartAsync().WaitAsync(SignalRTimeout);
+        await connectionA2.StartAsync().WaitAsync(SignalRTimeout);
+        await connectionB.StartAsync().WaitAsync(SignalRTimeout);
+        await WaitForSignalRRegistrationAsync(connectionA, registration, SignalRTimeout);
+        await WaitForSignalRRegistrationAsync(connectionA2, registration, SignalRTimeout);
+        await WaitForSignalRRegistrationAsync(connectionB, registration, SignalRTimeout);
 
         var accountId = Guid.NewGuid();
         var applicationEvent = new ExchangeAccountUpdatedEventV1(
@@ -659,7 +665,7 @@ public sealed partial class AuthenticationIntegrationTests(
             DateTimeOffset.UtcNow,
             userId,
             accountId);
-        var handler = apiFactory.Services
+        var handler = host.Services
             .GetRequiredService<IApplicationEventHandler<ExchangeAccountUpdatedEventV1>>();
 
         await handler.HandleAsync(applicationEvent);
@@ -679,7 +685,19 @@ public sealed partial class AuthenticationIntegrationTests(
     public async Task Registered_realtime_handlers_map_every_application_event_to_its_client_event()
     {
         var token = await IssueAccessTokenAsync();
-        await using var connection = CreateUpdatesConnection(token.AccessToken);
+        using var root = Fixture.CreateApiFactory();
+        using var host = CreateRegistrationHost(root);
+        await using var connection = CreateUpdatesConnection(token.AccessToken, testServer: host.Server);
+        await VerifyRealtimeEventMappingAsync(connection, host.Services, SignalRTimeout);
+    }
+
+    private async Task VerifyRealtimeEventMappingAsync(
+        HubConnection connection,
+        IServiceProvider services,
+        TimeSpan registrationTimeout,
+        Action<string, Task>? onRegistrationWait = null,
+        Action? onDispatch = null)
+    {
         var userId = this.userId;
         var accountId = Guid.NewGuid();
         var positionId = Guid.NewGuid();
@@ -736,7 +754,11 @@ public sealed partial class AuthenticationIntegrationTests(
             });
         connection.On<PortfolioUpdatedMessageV1>(
             RealtimeEventNames.PortfolioUpdated,
-            message => portfolioReceived.TrySetResult(message));
+            message =>
+            {
+                if (message.EventId == portfolioEvent.EventId)
+                    portfolioReceived.TrySetResult(message);
+            });
         connection.On<PositionUpdatedMessageV1>(
             RealtimeEventNames.PositionUpdated,
             message =>
@@ -750,41 +772,42 @@ public sealed partial class AuthenticationIntegrationTests(
             });
         connection.On<EvaluationUpdatedMessageV1>(
             RealtimeEventNames.EvaluationUpdated,
-            message => evaluationReceived.TrySetResult(message));
+            message =>
+            {
+                if (message.EventId == evaluationEvent.EventId)
+                    evaluationReceived.TrySetResult(message);
+            });
 
-        await connection.StartAsync();
+        await connection.StartAsync().WaitAsync(SignalRTimeout);
+        var registration = services.GetRequiredService<SignalRRegistrationLifetimeManager>();
+        await WaitForSignalRRegistrationAsync(connection, registration, registrationTimeout, onRegistrationWait);
 
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<ExchangeAccountUpdatedEventV1>>()
-            .HandleAsync(accountEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<ExchangeAccountSyncDegradedEventV1>>()
-            .HandleAsync(degradedEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<PortfolioUpdatedEventV1>>()
-            .HandleAsync(portfolioEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<PositionOpenedEventV1>>()
-            .HandleAsync(openedEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<PositionChangedEventV1>>()
-            .HandleAsync(changedEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<PositionClosedEventV1>>()
-            .HandleAsync(closedEvent);
-        await apiFactory.Services
-            .GetRequiredService<IApplicationEventHandler<PositionEvaluationUpdatedEventV1>>()
-            .HandleAsync(evaluationEvent);
+        Task DispatchAsync<TEvent>(TEvent applicationEvent) where TEvent : IApplicationEvent
+        {
+            var handler = services.GetRequiredService<IApplicationEventHandler<TEvent>>();
+            onDispatch?.Invoke();
+            return handler.HandleAsync(applicationEvent);
+        }
 
-        await Task.WhenAll(
-            accountReceived.Task,
-            degradedReceived.Task,
-            portfolioReceived.Task,
-            openedReceived.Task,
-            changedReceived.Task,
-            closedReceived.Task,
-            evaluationReceived.Task)
-            .WaitAsync(TimeSpan.FromSeconds(10));
+        await DispatchAsync(accountEvent);
+        await DispatchAsync(degradedEvent);
+        await DispatchAsync(portfolioEvent);
+        await DispatchAsync(openedEvent);
+        await DispatchAsync(changedEvent);
+        await DispatchAsync(closedEvent);
+        await DispatchAsync(evaluationEvent);
+
+        await WaitForSignalRDeliveryAsync(
+            [
+                (nameof(ExchangeAccountUpdatedEventV1), accountReceived.Task),
+                (nameof(ExchangeAccountSyncDegradedEventV1), degradedReceived.Task),
+                (nameof(PortfolioUpdatedEventV1), portfolioReceived.Task),
+                (nameof(PositionOpenedEventV1), openedReceived.Task),
+                (nameof(PositionChangedEventV1), changedReceived.Task),
+                (nameof(PositionClosedEventV1), closedReceived.Task),
+                (nameof(PositionEvaluationUpdatedEventV1), evaluationReceived.Task),
+            ],
+            SignalRTimeout);
 
         var accountMessage = await accountReceived.Task;
         Assert.Equal(accountEvent.EventId, accountMessage.EventId);
@@ -1145,20 +1168,23 @@ public sealed partial class AuthenticationIntegrationTests(
     private HubConnection CreateUpdatesConnection(
         string token,
         HttpTransportType transport = HttpTransportType.LongPolling,
-        bool useWebSockets = false) =>
-        new HubConnectionBuilder()
+        bool useWebSockets = false,
+        TestServer? testServer = null)
+    {
+        var server = testServer ?? apiFactory.Server;
+        return new HubConnectionBuilder()
             .WithUrl(
-                new Uri(apiFactory.Server.BaseAddress, "/hubs/v1/updates"),
+                new Uri(server.BaseAddress, "/hubs/v1/updates"),
                 options =>
                 {
                     options.AccessTokenProvider = () => Task.FromResult<string?>(token);
                     options.Transports = transport;
-                    options.HttpMessageHandlerFactory = _ => apiFactory.Server.CreateHandler();
+                    options.HttpMessageHandlerFactory = _ => server.CreateHandler();
                     if (useWebSockets)
                     {
                         options.WebSocketFactory = async (context, cancellationToken) =>
                         {
-                            var webSocketClient = apiFactory.Server.CreateWebSocketClient();
+                            var webSocketClient = server.CreateWebSocketClient();
                             webSocketClient.ConfigureRequest = request =>
                             {
                                 request.Headers["Authorization"] = $"Bearer {token}";
@@ -1169,6 +1195,7 @@ public sealed partial class AuthenticationIntegrationTests(
                     }
                 })
             .Build();
+    }
 
     private async Task<HttpResponseMessage> GetAccountWithTokenAsync(
         ExchangeAccountId accountId,
