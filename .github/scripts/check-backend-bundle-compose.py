@@ -9,9 +9,12 @@ manifest = json.loads(Path(os.environ["BACKEND_BUNDLE_MANIFEST"]).read_text(enco
 command = sys.argv[1:]
 if not command:
     raise SystemExit("Expected Compose command")
+required = {"api", "bff", "identity", "identity-migrations"}
+if "--profile" in command and command[command.index("--profile") + 1] == "ci":
+    required.add("auth-test-seeder")
 for service, image in manifest["images"].items():
     ids = subprocess.check_output([*command, "ps", "--all", "--quiet", service], text=True).split()
-    if service in {"api", "bff", "identity", "identity-migrations"} and len(ids) != 1:
+    if service in required and len(ids) != 1:
         raise SystemExit(f"Expected one Compose container for {service}")
     for container in ids:
         actual = subprocess.check_output(

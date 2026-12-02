@@ -186,7 +186,7 @@ jobs:
           if [[ "$docs_only" == true ]]; then
             emit_route docs "All changed paths are in the documentation/instructions whitelist."
           elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
-            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a05-flr && "$PILOT_BASE" == validation/278-a05-flr-base ]]; then
+            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a06-flr && "$PILOT_BASE" == validation/278-a06-flr-base ]]; then
               case "$GITHUB_RUN_ATTEMPT" in
                 1|2|7|9) mode=F ;;
                 3|5|10) mode=L ;;
@@ -196,10 +196,10 @@ jobs:
               echo "pilot_mode=$mode" >> "$GITHUB_OUTPUT"
               echo "ITS278 F/L/R mode=$mode head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
               if [[ "$mode" == F ]]; then
-                emit_route full "A-05 full control on an otherwise ui-only change."
+                emit_route full "A-06 full control on an otherwise ui-only change."
                 exit 0
               fi
-            elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a05-fallback && "$PILOT_BASE" == validation/278-a05-fallback-base ]]; then
+            elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a06-fallback && "$PILOT_BASE" == validation/278-a06-fallback-base ]]; then
               echo "pilot_mode=fallback" >> "$GITHUB_OUTPUT"
             fi
             emit_route ui-only "All changes are additions or modifications to eligible UI files."
@@ -667,6 +667,15 @@ jobs:
           BUILDER_NAME: ${{ steps.buildx.outputs.name }}
         run: printf 'BUILDX_BUILDER=%s\n' "$BUILDER_NAME" >> "$GITHUB_ENV"
 
+      - name: Verify A-06 registry evidence without pulling layers
+        if: needs['classify-changes'].outputs.pilot_mode == 'fallback'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_A06_METADATA: 'true'
+          FALLBACK_HEAD: ${{ github.event.pull_request.head.sha }}
+          FALLBACK_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/restore-backend-image-bundle.py
+
       - name: Restore compatible backend image bundle
         id: restore_bundle
         if: needs['classify-changes'].outputs.pilot_mode == 'R' || needs['classify-changes'].outputs.pilot_mode == 'fallback'
@@ -675,11 +684,14 @@ jobs:
           BUNDLE_DIAGNOSTIC: ${{ needs['classify-changes'].outputs.pilot_mode == 'R' }}
           BUNDLE_FORCE_FALLBACK: ${{ needs['classify-changes'].outputs.pilot_mode == 'fallback' }}
         run: |
-          if printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
+          if [[ "$BUNDLE_FORCE_FALLBACK" == true ]]; then
+            python3 .github/scripts/restore-backend-image-bundle.py
+          elif printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
             trap 'docker logout ghcr.io' EXIT
             python3 .github/scripts/restore-backend-image-bundle.py
           else
-            echo "Backend image mode: local fallback (registry authentication unavailable)"
+            echo "::error::Unable to authenticate the authorized A-06 diagnostic registry request"
+            exit 1
           fi
 
       - name: Docker build API
@@ -844,6 +856,14 @@ jobs:
 
       - name: HTTPS BFF session cookie security gate
         run: bash .github/scripts/https-security-e2e.sh
+
+      - name: Upload verified A-06 image IDs
+        if: needs['classify-changes'].outputs.pilot_mode == 'fallback'
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-a06-verified-ids
+          path: ${{ runner.temp }}/backend-a06-verified-ids.json
+          if-no-files-found: error
 
       - name: Backend image source v1 ${{ steps.restore_bundle.outputs.proof || 'local' }} ${{ needs['classify-changes'].outputs.snapshot }}
         if: github.event_name == 'pull_request' && needs['classify-changes'].outputs.ci_path == 'ui-only'

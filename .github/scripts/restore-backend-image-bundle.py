@@ -8,6 +8,9 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
+from verify_a06_backend_metadata import (
+    FINGERPRINT, PRODUCER_RUN, PROOF_FILE, producer_manifest, read_proof, verify_registry,
+)
 
 PLATFORM = "linux/amd64"
 SERVICES = ("api", "bff", "identity", "identity-migrations", "auth-test-seeder", "realtime-e2e-driver")
@@ -77,14 +80,18 @@ def validate_manifest(manifest, run, expected, repository):
     return key
 
 
-def pick_manifest(repository, expected, diagnostic, missing_diagnostic_manifest=False):
+def pick_manifest(repository, expected, diagnostic):
     root = f"repos/{repository}/actions"
-    if missing_diagnostic_manifest:
-        sources = [api(f"{root}/runs/46874379266")]
-    elif diagnostic:
-        sources = [api(f"{root}/runs/46880468510")]
-    else:
-        sources = api(f"{root}/workflows/build.yml/runs?branch=develop&event=push&status=success&per_page=25")["workflow_runs"]
+    if diagnostic:
+        source = api(f"{root}/runs/{PRODUCER_RUN}/attempts/1")
+        if not trusted_source(source, repository, True):
+            raise ValueError("Untrusted A-06 producer")
+        original = producer_manifest(repository)
+        key = validate_manifest(original, source, expected, repository)
+        if key != FINGERPRINT:
+            raise ValueError("Unexpected A-06 backend inputs")
+        return read_proof(repository, original), key
+    sources = api(f"{root}/workflows/build.yml/runs?branch=develop&event=push&status=success&per_page=25")["workflow_runs"]
     for run in sources:
         if not trusted_source(run, repository, diagnostic):
             continue
@@ -104,17 +111,44 @@ def pull(image):
         raise ValueError("Pulled image does not match the recorded image ID and platform")
 
 
+def verify_diagnostic_source():
+    repository = os.environ["GITHUB_REPOSITORY"]
+    source = api(f"repos/{repository}/actions/runs/{PRODUCER_RUN}/attempts/1")
+    if not trusted_source(source, repository, True):
+        raise ValueError("Untrusted A-06 producer")
+    original = producer_manifest(repository)
+    key = validate_manifest(original, source, inputs(), repository)
+    if key != FINGERPRINT:
+        raise ValueError("Unexpected A-06 backend inputs")
+    evidence = verify_registry(repository, original)
+    evidence["fallback_snapshot"] = {
+        "run": int(os.environ["GITHUB_RUN_ID"]), "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+        "head": os.environ["FALLBACK_HEAD"], "base": os.environ["FALLBACK_BASE"], "merge": os.environ["GITHUB_SHA"],
+    }
+    target = Path(os.environ["RUNNER_TEMP"]) / PROOF_FILE
+    target.write_text(json.dumps(evidence, sort_keys=True, indent=2), encoding="utf-8")
+
+
 def run():
     repository = os.environ["GITHUB_REPOSITORY"]
     environment = Path(os.environ["GITHUB_ENV"])
     runner_temp = Path(os.environ["RUNNER_TEMP"])
     diagnostic = os.environ.get("BUNDLE_DIAGNOSTIC") == "true"
-    missing = os.environ.get("BUNDLE_FORCE_FALLBACK") == "true"
+    if os.environ.get("BUNDLE_FORCE_FALLBACK") == "true":
+        source = 46874379266
+        root = f"repos/{repository}/actions/runs/{source}"
+        if not trusted_source(api(root), repository, False):
+            raise ValueError("Untrusted missing-manifest source")
+        if any(item["name"].startswith("backend-image-bundle-") for item in api(f"{root}/artifacts")["artifacts"]):
+            raise ValueError("Expected fixed fallback source without backend artifacts")
+        print(f"A-06 fallback source {source} has no backend-image-bundle-1", flush=True)
+        print("Backend image mode: local fallback (missing manifest)", flush=True)
+        return
 
     start = monotonic()
     try:
         expected = inputs()
-        manifest, key = pick_manifest(repository, expected, diagnostic, missing)
+        manifest, key = pick_manifest(repository, expected, diagnostic)
         print(f"Bundle lookup and inputs: {monotonic() - start:.3f}s", flush=True)
         start = monotonic()
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -123,6 +157,8 @@ def run():
             command("docker", "tag", image["ref"], f"backend-{service}:latest")
         command("docker", "tag", manifest["images"]["bff"]["ref"], "intelligence-trade-system-bff:ci")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        if diagnostic:
+            raise
         print("Backend image mode: local fallback (" + type(exc).__name__ + ")")
         return
 
@@ -132,6 +168,14 @@ def run():
         service: {"image": f"backend-{service}:latest"} for service in (*SERVICES, "frontend")
     }}), encoding="utf-8")
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if diagnostic:
+        driver_overlay = runner_temp / "backend-a06-driver.compose.yaml"
+        driver_overlay.write_text(
+            "services:\n  realtime-e2e-driver:\n    image: backend-realtime-e2e-driver:latest\n"
+            "    build: !reset null\n    pull_policy: never\n", encoding="utf-8",
+        )
+        with environment.open("a", encoding="utf-8") as handle:
+            handle.write(f"A06_DRIVER_OVERLAY={driver_overlay}\n")
     with environment.open("a", encoding="utf-8") as handle:
         handle.write(f"BACKEND_BUNDLE_OVERLAY={overlay}\nBACKEND_BUNDLE_MANIFEST={manifest_path}\n")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
@@ -141,4 +185,7 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if os.environ.get("VERIFY_A06_METADATA") == "true":
+        verify_diagnostic_source()
+    else:
+        run()

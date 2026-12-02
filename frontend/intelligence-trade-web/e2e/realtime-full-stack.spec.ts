@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Request } from '@playwright/test';
 import { loginThroughLanding } from './support';
@@ -12,6 +13,7 @@ const enabled = process.env.REALTIME_E2E_ENABLED === 'true';
 const composeFile = process.env.REALTIME_E2E_COMPOSE_FILE ?? 'backend/compose.yaml';
 const project = process.env.REALTIME_E2E_COMPOSE_PROJECT;
 const overlay = process.env.REALTIME_E2E_COMPOSE_OVERRIDE_FILE;
+const driverOverlay = process.env.A06_DRIVER_OVERLAY;
 const repository = resolve(process.cwd(), '../..');
 const composeArgs = [
   'compose',
@@ -21,11 +23,56 @@ const composeArgs = [
   '--profile', 'ci',
 ];
 
+function runRealtimeDriver(environment: string[]) {
+  const driver = 'realtime-e2e-driver';
+  const args = environment.flatMap((value) => ['-e', value]);
+  if (!driverOverlay) {
+    execFileSync('docker', [...composeArgs, 'run', '--rm', '--no-deps', ...args, driver], {
+      cwd: repository, timeout: 120000, stdio: 'pipe',
+    });
+    return;
+  }
+
+  const manifest = process.env.BACKEND_BUNDLE_MANIFEST;
+  if (!manifest || (project !== 'backend' && project !== 'browser-e2e-webkit')) {
+    throw new Error('Missing A-06 driver image proof or unexpected Compose project.');
+  }
+  const expected = JSON.parse(readFileSync(manifest, 'utf8')).images[driver]?.id;
+  if (typeof expected !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expected)) {
+    throw new Error('Invalid A-06 driver image ID.');
+  }
+  const container = `a06-${project}-${randomUUID()}`;
+  const browser = project === 'backend' ? 'chromium' : 'mobile-webkit';
+  let cleaned: boolean;
+  try {
+    const result = spawnSync('docker', [
+      ...composeArgs.slice(0, -2), '-f', driverOverlay, '--profile', 'ci',
+      'run', '--name', container, '--no-deps', '--pull', 'never', ...args, driver,
+    ], { cwd: repository, timeout: 120000, encoding: 'utf8', stdio: 'pipe' });
+    const inspection = execFileSync('docker', [
+      'inspect', '--format', '{{.Id}} {{.Image}}', container,
+    ], { encoding: 'utf8', timeout: 15000 }).trim();
+    const [containerId, imageId] = inspection.split(' ');
+    if (!containerId || imageId !== expected) {
+      throw new Error('Realtime E2E driver did not use the verified image.');
+    }
+    console.log(`ITS278 realtime-driver ${browser} ${project} ${containerId} ${imageId}`);
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`Realtime E2E driver failed with status ${result.status}.`);
+  } finally {
+    const cleanup = spawnSync('docker', ['rm', '-f', '-v', container], { timeout: 15000, stdio: 'ignore' });
+    cleaned = cleanup.status === 0;
+  }
+  if (!cleaned) {
+    throw new Error(`Could not clean up realtime E2E driver container ${container}.`);
+  }
+}
+
 function changeState(userId: string, accountId: string, name: string) {
-  const args = [...composeArgs,
-    'run', '--rm', '--no-deps', '-e', `REALTIME_E2E_USER_ID=${userId}`,
-    '-e', `REALTIME_E2E_ACCOUNT_ID=${accountId}`, '-e', `REALTIME_E2E_NAME=${name}`, 'realtime-e2e-driver'];
-  execFileSync('docker', args, { cwd: repository, timeout: 120000, stdio: 'pipe' });
+  runRealtimeDriver([
+    `REALTIME_E2E_USER_ID=${userId}`, `REALTIME_E2E_ACCOUNT_ID=${accountId}`,
+    `REALTIME_E2E_NAME=${name}`,
+  ]);
 }
 
 test('persisted outbox update and missed event recover through the browser', async ({ page, context }) => {
@@ -165,11 +212,11 @@ test('пауза сохраняет снимок, пока реальный тр
 });
 
 function positionPhase(userId: string, accountId: string, positionId: string, phase: string, eventId: string) {
-  const args = [...composeArgs,
-    'run', '--rm', '--no-deps', '-e', 'REALTIME_E2E_SCENARIO=position', '-e', `REALTIME_E2E_USER_ID=${userId}`,
-    '-e', `REALTIME_E2E_ACCOUNT_ID=${accountId}`, '-e', `REALTIME_E2E_POSITION_ID=${positionId}`,
-    '-e', `REALTIME_E2E_PHASE=${phase}`, '-e', `REALTIME_E2E_EVENT_ID=${eventId}`, 'realtime-e2e-driver'];
-  execFileSync('docker', args, { cwd: repository, timeout: 120000, stdio: 'pipe' });
+  runRealtimeDriver([
+    'REALTIME_E2E_SCENARIO=position', `REALTIME_E2E_USER_ID=${userId}`,
+    `REALTIME_E2E_ACCOUNT_ID=${accountId}`, `REALTIME_E2E_POSITION_ID=${positionId}`,
+    `REALTIME_E2E_PHASE=${phase}`, `REALTIME_E2E_EVENT_ID=${eventId}`,
+  ]);
 }
 
 test('позиция обновляется через outbox и восстанавливается после пропущенного события', async ({ page, context, browser }) => {
