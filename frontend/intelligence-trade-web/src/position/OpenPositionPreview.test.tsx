@@ -1,8 +1,12 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluationFixture, positionFixture } from '../test/positionFixtures';
 import { OpenPositionAssessment, OpenPositionSummary, OpenPositionTime } from './OpenPositionPreview';
+import { useLocalCalendarDay } from './useLocalCalendarDay';
+import { useValidityClock } from './useValidityClock';
+
+const OCTOBER_12 = Date.parse('2026-10-12T10:00:00Z');
 
 describe('сводка оценки открытой позиции', () => {
   it('различает время последней оценки и действующей рекомендации от прежней оценки', async () => {
@@ -11,7 +15,7 @@ describe('сводка оценки открытой позиции', () => {
     evaluation.recommendation!.createdAt = '2026-10-12T10:01:00Z';
     evaluation.recommendation!.assessmentId = 'previous-assessment';
     render(
-      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:11:00Z')} marketCapturedAt={null}>
+      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:11:00Z')} calendarDay={OCTOBER_12} marketCapturedAt={null}>
         {null}
       </OpenPositionAssessment>,
     );
@@ -27,7 +31,7 @@ describe('сводка оценки открытой позиции', () => {
     const evaluation = evaluationFixture({ recommendation: null });
     evaluation.assessment.validUntil = '2026-10-12T10:11:00Z';
     render(
-      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:12:00Z')} marketCapturedAt={null}>
+      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:12:00Z')} calendarDay={OCTOBER_12} marketCapturedAt={null}>
         {null}
       </OpenPositionAssessment>,
     );
@@ -47,7 +51,7 @@ describe('сводка оценки открытой позиции', () => {
     assessment.portfolioRiskDecision = 'blocked';
     evaluation.recommendation!.validUntil = '2026-10-12T10:01:00Z';
     render(
-      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:12:00Z')} marketCapturedAt="2026-10-12T10:10:00Z">
+      <OpenPositionAssessment evaluation={evaluation} now={Date.parse('2026-10-12T10:12:00Z')} calendarDay={OCTOBER_12} marketCapturedAt="2026-10-12T10:10:00Z">
         {null}
       </OpenPositionAssessment>,
     );
@@ -74,9 +78,70 @@ it('различает валюту котировки цены и актив р
 
 it('оставляет полную отметку времени доступной при компактном отображении', () => {
   const value = '2026-10-12T10:00:00Z';
-  const { container } = render(<OpenPositionTime value={value} now={Date.parse('2026-10-12T10:05:00Z')} />);
+  const { container } = render(<OpenPositionTime value={value} calendarDay={OCTOBER_12} />);
   const time = container.querySelector('time');
   expect(time).toHaveAttribute('datetime', value);
   expect(time).toHaveAttribute('title', expect.stringContaining('2026'));
   expect(time?.querySelector('[aria-hidden="true"]')).toHaveTextContent(/^\d\d:\d\d$/);
+});
+
+describe('календарные метки открытой карточки', () => {
+  const midnight = new Date(2026, 9, 12).getTime();
+  const beforeMidnight = midnight - 30_000;
+  const observedAt = new Date(beforeMidnight).toISOString();
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([false, true])('обновляет метки после полуночи (пауза данных: %s)', async (paused) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(beforeMidnight);
+    const evaluation = paused ? evaluationFixture() : null;
+    if (evaluation) {
+      evaluation.assessment.evaluatedAt = observedAt;
+      evaluation.assessment.validUntil = new Date(midnight).toISOString();
+      evaluation.recommendation!.validUntil = evaluation.assessment.validUntil;
+    }
+
+    function Card({ active }: { active: boolean }) {
+      const calendarDay = useLocalCalendarDay(active);
+      const now = useValidityClock(
+        [evaluation?.assessment.validUntil, evaluation?.recommendation?.validUntil],
+        paused ? beforeMidnight : null,
+      );
+      if (!active) return null;
+      return (
+        <>
+          <OpenPositionTime value={observedAt} calendarDay={calendarDay} />
+          <OpenPositionAssessment evaluation={evaluation} now={now} calendarDay={calendarDay} marketCapturedAt={null}>
+            {null}
+          </OpenPositionAssessment>
+        </>
+      );
+    }
+
+    const { container, rerender, unmount } = render(<Card active />);
+    const labels = () => Array.from(
+      container.querySelectorAll('time[title] > [aria-hidden="true"]'),
+      (label) => label.textContent,
+    );
+    expect(labels()).toEqual(paused ? ['23:59', '23:59'] : ['23:59']);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(labels()).toEqual(paused ? ['23:59', '23:59'] : ['23:59']);
+    await act(() => vi.advanceTimersByTimeAsync(2));
+    expect(labels()).toEqual(paused ? ['11 окт., 23:59', '11 окт., 23:59'] : ['11 окт., 23:59']);
+    expect(screen.queryByText('Оценка утратила временную валидность')).not.toBeInTheDocument();
+    expect(screen.queryByText('Рекомендация утратила временную валидность')).not.toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(1);
+
+    rerender(<Card active={false} />);
+    expect(vi.getTimerCount()).toBe(0);
+    rerender(<Card active />);
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

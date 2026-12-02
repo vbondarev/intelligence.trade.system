@@ -38,6 +38,7 @@ import {
   openPositionQuoteAsset,
 } from './positionFormatting';
 import { POSITION_SEARCH_PATH, resolveReturnPath } from './positionNavigation';
+import { useLocalCalendarDay } from './useLocalCalendarDay';
 import { useValidityClock } from './useValidityClock';
 import type {
   ChartInterval,
@@ -436,6 +437,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const previewExchange = previewAccount?.id === positionValue?.exchangeAccountId && previewAccount?.exchange === 'bybit' ? 'Bybit' : null;
   const previewQuoteAsset = positionValue && openPositionQuoteAsset(positionValue, previewExchange);
   const openPreview = previewPresentation?.view === 'current' && positionValue?.trackingState !== 'closed';
+  const calendarDay = useLocalCalendarDay(openPreview);
   const chartPresentation = openPreview ? 'open-preview' : undefined;
   const intervalLabels = openPreview ? OPEN_PREVIEW_INTERVAL_LABELS : CHART_INTERVAL_LABELS;
   const marketValue = currentMarket?.value ?? null;
@@ -654,7 +656,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         {meta && positionValue && createPortal((
           <span className="open-position-observed">
             {previewExchange && <><span>{previewExchange}</span><span aria-hidden="true">·</span></>}
-            <span>Данные позиции <OpenPositionTime value={positionValue.lastObservedAt} now={now} /></span>
+            <span>Данные позиции <OpenPositionTime value={positionValue.lastObservedAt} calendarDay={calendarDay} /></span>
           </span>
         ), meta)}
         {actions && createPortal(
@@ -665,7 +667,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         {currentPosition?.error && (
           <NoticeMessage notice={currentPosition.error} onLogin={login} onRetry={() => positionRead.current?.refresh()} />
         )}
-        <OpenPositionAssessment evaluation={evaluationValue} marketCapturedAt={marketValue?.capturedAt ?? null} now={now}>
+        <OpenPositionAssessment evaluation={evaluationValue} marketCapturedAt={marketValue?.capturedAt ?? null} now={now} calendarDay={calendarDay}>
           {evaluationStatus}
         </OpenPositionAssessment>
         <Tabs

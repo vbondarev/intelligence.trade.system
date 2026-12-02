@@ -26,11 +26,11 @@ const localDay = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', month: 'num
 const shortDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
 const shortTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
-export function OpenPositionTime({ value, now }: { value: string; now: number }) {
+export function OpenPositionTime({ value, calendarDay }: { value: string; calendarDay: number }) {
   const date = new Date(value);
   const full = formatTimestamp(value);
   if (Number.isNaN(date.getTime())) return <time dateTime={value}>{full}</time>;
-  const current = new Date(now);
+  const current = new Date(calendarDay);
   const time = shortTime.format(date);
   let label = time;
   if (date.getFullYear() !== current.getFullYear()) label = full;
@@ -83,9 +83,10 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
   );
 }
 
-export function OpenPositionAssessment({ evaluation, now, marketCapturedAt, children }: {
+export function OpenPositionAssessment({ evaluation, now, calendarDay, marketCapturedAt, children }: {
   evaluation: Evaluation | null;
   now: number;
+  calendarDay: number;
   marketCapturedAt: string | null;
   children: ReactNode;
 }) {
@@ -102,7 +103,7 @@ export function OpenPositionAssessment({ evaluation, now, marketCapturedAt, chil
       <header className="open-position-recommendation-header">
         <h3 id={titleId} className="section-title">Рекомендация</h3>
         {evaluation && (
-          <span>Последняя оценка <OpenPositionTime value={evaluation.assessment.evaluatedAt} now={now} /></span>
+          <span>Последняя оценка <OpenPositionTime value={evaluation.assessment.evaluatedAt} calendarDay={calendarDay} /></span>
         )}
       </header>
       {children}
