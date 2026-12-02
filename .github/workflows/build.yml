@@ -2,7 +2,7 @@ name: Build and Test
 
 on:
   push:
-    branches: [ validation/278-a04-bundle-source ]
+    branches: [ validation/278-a05-bundle-source ]
 
 permissions:
   contents: read
@@ -725,7 +725,7 @@ jobs:
         run: bash .github/scripts/https-security-e2e.sh
 
       - name: Publish the tested diagnostic backend image set
-        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a04-bundle-source'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a05-bundle-source'
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
@@ -734,7 +734,7 @@ jobs:
           python3 .github/scripts/backend-image-bundle.py publish "$RUNNER_TEMP/backend-image-bundle.json"
 
       - name: Upload diagnostic backend image manifest
-        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a04-bundle-source'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/validation/278-a05-bundle-source'
         uses: actions/upload-artifact@v6
         with:
           path: ${{ runner.temp }}/backend-image-bundle.json
