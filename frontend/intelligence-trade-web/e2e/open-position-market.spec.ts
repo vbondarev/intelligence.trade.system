@@ -84,6 +84,8 @@ test('при отказе fullscreen разворачивает график в 
   await turn.click();
   const workspace = market.getByRole('dialog', { name: 'График позиции' });
   await expect(workspace).toHaveAttribute('data-chart-fullscreen', 'fallback');
+  await expect(workspace.getByRole('region', { name: 'Рыночный контекст' })).toBeVisible();
+  await expect(workspace.getByRole('region', { name: 'Рыночный контекст' }).getByRole('button', { name: 'Повторить' })).toBeVisible();
   await workspace.getByRole('button', { name: 'Данные свечей' }).click();
   const data = workspace.getByRole('dialog', { name: 'Данные свечей' });
   await expect(data.getByText('Свечей для выбранного интервала нет.')).toBeVisible();

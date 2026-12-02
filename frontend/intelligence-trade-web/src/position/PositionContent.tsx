@@ -556,7 +556,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
     </section>
   );
 
-  const marketContext = (
+  const marketStatus = (
     <>
       {currentMarket === null && (
         <StatusMessage kind="loading" text="Загружаем рыночный контекст…" />
@@ -566,10 +566,10 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
           <NoticeMessage notice={currentMarket.error} onLogin={login} onRetry={() => marketRead.current?.refresh()} />
         </section>
       )}
-      {marketValue !== null && (
-        <PositionMarketContext market={marketValue} heading={SectionHeading} presentation={chartPresentation} />
-      )}
     </>
+  );
+  const marketContext = marketValue !== null && (
+    <PositionMarketContext market={marketValue} heading={SectionHeading} presentation={chartPresentation} />
   );
   const chartIntervals = (
     <div className="segmented" role="group" aria-label="Интервал графика">
@@ -631,7 +631,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
           </div>
         )}
         intervals={chartIntervals}
-        facts={<OpenPositionMarketFacts market={marketValue} />}
+        facts={<>{marketStatus}<OpenPositionMarketFacts market={marketValue} /></>}
         data={chartData}
         preserveView={() => chartLayout.current?.capture()}
         restoreView={() => chartLayout.current?.restore()}
@@ -652,6 +652,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         {(!preview || hasOpenedDetails) && chart}
         {chartData}
       </section>
+      {marketStatus}
       {marketContext}
     </>
   );

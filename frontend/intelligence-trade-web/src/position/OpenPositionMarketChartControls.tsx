@@ -49,17 +49,20 @@ export function OpenPositionMarketChartControls({
   }, []);
 
   useLayoutEffect(() => {
-    if (lastMode.current !== mode) restoreLayout.current();
+    const previous = lastMode.current;
+    if (previous !== mode) restoreLayout.current();
     lastMode.current = mode;
-    if (mode && active) toggle.current?.focus();
-    const dataDialog = dialog.current;
-    const trigger = toggle.current;
-    return () => {
-      if (!mode) return;
+    if (mode && active) {
+      toggle.current?.focus({ preventScroll: true });
+    } else if (previous) {
       returnDataFocus.current = false;
-      if (dataDialog?.open) dataDialog.close();
-      if (active && trigger?.isConnected && trigger.getClientRects().length) trigger.focus();
-    };
+      if (dialog.current?.open) dialog.current.close();
+      if (active) {
+        // WebKit может ещё восстанавливать фокус закрывшегося диалога в этом кадре.
+        const frame = requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
+        return () => cancelAnimationFrame(frame);
+      }
+    }
   }, [active, mode]);
 
   useLayoutEffect(() => {
