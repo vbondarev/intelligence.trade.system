@@ -1,0 +1,100 @@
+.open-position-chart-panel {
+  min-width: 0;
+}
+
+.open-position-chart-panel .chart-header,
+.open-position-market-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.open-position-chart-panel .chart-header {
+  margin-bottom: var(--space-2);
+}
+
+.open-position-chart-caption,
+.open-position-market-heading .market-captured,
+.open-position-market-heading > .section-title {
+  margin: 0;
+}
+
+.open-position-chart-caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.open-position-chart-panel .chart-header .segmented {
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-color: var(--open-position-line, var(--color-control-border));
+  border-radius: .5rem;
+}
+
+.open-position-chart-panel .segmented-option {
+  min-width: 2.75rem;
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  white-space: nowrap;
+}
+
+.open-position-chart-panel .segmented-option:hover {
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+}
+
+.open-position-chart-panel .segmented-option[aria-pressed='true'] {
+  border-color: var(--color-accent-text);
+  background: var(--color-selected);
+}
+
+.open-position-chart-panel .segmented-option[aria-pressed='true']::after {
+  content: none;
+}
+
+.open-position-chart-panel .position-chart {
+  height: 15.75rem;
+  background: var(--color-background);
+  border-radius: var(--radius-small);
+}
+
+.open-position-market-context,
+.open-position-market-notice {
+  margin-top: var(--space-4);
+}
+
+.open-position-chart-panel .position-chart + .inline-status {
+  margin-top: var(--space-4);
+}
+
+.open-position-market-context .overview-preview-metrics {
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+
+.open-position-market-context .timeframe-grid {
+  margin-bottom: var(--space-2);
+}
+
+.open-position-chart-panel .chart-attribution {
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .open-position-chart-panel .segmented-option {
+    min-height: 2.75rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .open-position-market-context .overview-preview-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

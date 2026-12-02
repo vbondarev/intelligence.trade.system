@@ -231,6 +231,35 @@ describe('PositionTimeline in the overview tab', () => {
     expect(recommendation).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('groups by local day across pages, keeps event order and preserves an expanded row', async () => {
+    const latest = timelineRecommendationItem(new Date(2026, 9, 12, 0, 25).toISOString());
+    const sameDay = timelineEvaluationItem(new Date(2026, 9, 12, 0, 5).toISOString());
+    const previousDay = { ...INCREASED_POSITION_CHANGE, occurredAt: new Date(2026, 9, 11, 23, 55).toISOString() };
+    const { show, requests } = renderTimelineTab({
+      [BASE]: page(timelinePageFixture([latest], FIRST_CURSOR)),
+      [MORE_URL]: page(timelinePageFixture([latest, sameDay, previousDay])),
+    });
+    const user = userEvent.setup();
+    show(true);
+    const [firstEvent] = await findEvents(1);
+    const trigger = within(firstEvent!).getByRole('button', { name: /Наблюдать.*Рекомендация/ });
+    expect(firstEvent!.querySelector('time')).toHaveTextContent('00:25');
+    expect(firstEvent!.querySelector('time')).toHaveAttribute('datetime', latest.occurredAt);
+    expect(screen.getByRole('heading', { name: /12 октября 2026/ })).toBeVisible();
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Показать ещё' }));
+
+    const articles = await findEvents(3);
+    expect(articles[0]).toBe(firstEvent);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(articles.map((entry) => entry.querySelector('time')?.textContent)).toEqual(['00:25', '00:05', '23:55']);
+    const currentDay = screen.getByRole('list', { name: /12 октября 2026/ });
+    const olderDay = screen.getByRole('list', { name: /11 октября 2026/ });
+    expect(within(currentDay).getAllByRole('article')).toEqual(articles.slice(0, 2));
+    expect(within(olderDay).getAllByRole('article')).toEqual(articles.slice(2));
+    expect(requestUrls(requests)).toEqual([BASE, MORE_URL]);
+  });
+
   it('uses the exact associated assessment when available and updates a disclosed recommendation after pagination', async () => {
     const assessmentTime = '2026-10-12T07:15:00Z';
     const assessment = timelineEvaluationItem(assessmentTime);

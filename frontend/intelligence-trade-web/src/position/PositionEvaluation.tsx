@@ -1,22 +1,19 @@
 import { formatTimestamp } from '../portfolio/portfolioFormatting';
 import {
-  DATA_QUALITY_LABELS,
+  assessmentQualityRows,
+  assessmentStatusRows,
   LIQUIDATION_STATE_LABELS,
   MARKET_TREND_LABELS,
   MOMENTUM_STATE_LABELS,
   PRICE_POSITION_LABELS,
-  RISK_DECISION_LABELS,
-  SAFETY_STATE_LABELS,
   STOP_STATE_LABELS,
   TREND_ALIGNMENT_LABELS,
   formatPercent,
   formatPrice,
   formatScore,
-  isLaterThan,
-  isPast,
   reasonCodeLabel,
 } from './positionFormatting';
-import type { AssessmentDataQuality, AssessmentResult, PositionAssessment } from './positionTypes';
+import type { AssessmentResult, PositionAssessment } from './positionTypes';
 
 interface PositionEvaluationProps {
   assessment: PositionAssessment;
@@ -24,10 +21,6 @@ interface PositionEvaluationProps {
   marketCapturedAt: string | null;
   /** Момент, относительно которого проверяется `validUntil`. */
   now: number;
-}
-
-function qualityClass(quality: AssessmentDataQuality): string {
-  return quality === 'freshCompleteReliable' ? 'data-state-ok' : 'data-state-warning';
 }
 
 export function ReasonList({ codes, label }: { codes: readonly string[]; label: string }) {
@@ -50,24 +43,13 @@ export function ReasonList({ codes, label }: { codes: readonly string[]; label: 
  * независимо от backend DataQuality; собственных порогов свежести frontend не вводит.
  */
 export function PositionEvaluation({ assessment, marketCapturedAt, now }: PositionEvaluationProps) {
-  const expired = isPast(assessment.validUntil, now);
-  const marketIsNewer =
-    marketCapturedAt !== null && isLaterThan(marketCapturedAt, assessment.inputIdentity.marketCapturedAt);
-  const { dataQuality } = assessment;
-
   return (
     <div className="evaluation">
       <h3 className="subsection-title">Оценка</h3>
       <ul className="data-state" aria-label="Состояние оценки">
-        {expired ? (
-          <li className="data-state-warning">Оценка утратила временную валидность</li>
-        ) : (
-          <li className="data-state-ok">Оценка действительна</li>
-        )}
-        {marketIsNewer && (
-          <li className="data-state-warning">Рыночный контекст новее снимка, использованного в оценке</li>
-        )}
-        {assessment.isLegacy && <li className="data-state-warning">Оценка сохранена в устаревшем формате</li>}
+        {assessmentStatusRows({ assessment, marketCapturedAt, now }).map(({ className, label }) => (
+          <li key={label} className={className}>{label}</li>
+        ))}
       </ul>
 
       <dl className="value-rows">
@@ -111,15 +93,9 @@ export function PositionEvaluation({ assessment, marketCapturedAt, now }: Positi
 
       <h4 className="evaluation-heading">Качество входных данных</h4>
       <ul className="data-state" aria-label="Качество входных данных">
-        <li className={qualityClass(dataQuality.overall)}>Итог: {DATA_QUALITY_LABELS[dataQuality.overall]}</li>
-        <li className={qualityClass(dataQuality.market)}>Рынок: {DATA_QUALITY_LABELS[dataQuality.market]}</li>
-        <li className={qualityClass(dataQuality.portfolio)}>Портфель: {DATA_QUALITY_LABELS[dataQuality.portfolio]}</li>
-        <li className={dataQuality.safetyState === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
-          Безопасность: {SAFETY_STATE_LABELS[dataQuality.safetyState]}
-        </li>
-        <li className={assessment.portfolioRiskDecision === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
-          {RISK_DECISION_LABELS[assessment.portfolioRiskDecision]}
-        </li>
+        {assessmentQualityRows(assessment).map(({ className, label }) => (
+          <li key={label} className={className}>{label}</li>
+        ))}
       </ul>
 
       <h4 className="evaluation-heading">Причины и ограничения</h4>

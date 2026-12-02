@@ -1,13 +1,13 @@
 import { presentError } from '../errors/errorPresentation';
 import { StatusMessage } from '../ui/StatusMessage';
-import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { SessionReadContext } from '../auth/authTypes';
 import { resourceUnavailable, explicitPresentation, isStaleSessionAccessFailure, type ReadPresentation, type ScreenReader } from '../realtime/autoUpdates';
 import { useAutoUpdates } from '../realtime/autoUpdatesContext';
 import { useRealtimeInvalidation } from '../realtime/useRealtimeInvalidation';
 import { TIMELINE_ITEM_TYPES, getPositionTimeline } from './positionApi';
 import { PositionTimelineItem } from './PositionTimelineItem';
-import { TIMELINE_FILTER_LABELS, timelineItemKey } from './positionTimelineFormatting';
+import { TIMELINE_FILTER_LABELS, groupTimelineByDay, timelineItemKey } from './positionTimelineFormatting';
 import type { PositionAssessment, PositionTimelineItem as TimelineItem, PositionTimelineItemType, PositionTimelinePage } from './positionTypes';
 
 
@@ -428,6 +428,8 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
 
   const { selectedTypes, items, hasLoaded, pending, error } = state;
   const isOpen = tabActive ?? state.isOpen;
+  const days = useMemo(() => inTab ? groupTimelineByDay(items) : [], [inTab, items]);
+  const DayHeading = Heading === 'h2' ? 'h3' : 'h4';
   const assessments = new Map<string, string>();
   if (presentation) {
     if (presentation.latestAssessment) {
@@ -448,8 +450,28 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
         ? { label: 'Повторить загрузку продолжения', run: handleShowMore }
         : { label: 'Повторить', run: handleRetry };
 
+  const renderEvent = (item: TimelineItem) => {
+    const key = timelineItemKey(item);
+    return (
+      <li key={key}>
+        <PositionTimelineItem
+          item={item}
+          settlementAsset={settlementAsset}
+          presentation={inTab ? {
+            expanded: state.expandedItemKey === key,
+            onToggle: () => setState((current) => ({
+              ...current,
+              expandedItemKey: current.expandedItemKey === key ? null : key,
+            })),
+            assessmentEvaluatedAt: item.type === 'recommendation' ? assessments.get(item.recommendation.assessmentId) : undefined,
+          } : undefined}
+        />
+      </li>
+    );
+  };
+
   return (
-    <section className="panel position-timeline" aria-labelledby={titleId}>
+    <section className={inTab ? 'panel position-timeline position-timeline-preview' : 'panel position-timeline'} aria-labelledby={titleId}>
       <p className="screen-reader-only" role="status" aria-atomic="true">{manualLoadStatus}</p>
       <header className="position-timeline-header">
         <Heading id={titleId} className="section-title">
@@ -517,27 +539,26 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
           </p>
         )}
 
-        {items.length > 0 && (
-          <ol className="position-timeline-list" aria-label="События истории позиции">
-            {items.map((item) => {
-              const key = timelineItemKey(item);
+        {days.length > 0 && (
+          <ul className="position-timeline-day-groups" role="list" aria-label="События истории позиции">
+            {days.map((day) => {
+              const dayHeadingId = `${contentId}-day-${day.key}`;
               return (
-                <li key={key}>
-                  <PositionTimelineItem
-                    item={item}
-                    settlementAsset={settlementAsset}
-                    presentation={inTab ? {
-                      expanded: state.expandedItemKey === key,
-                      onToggle: () => setState((current) => ({
-                        ...current,
-                        expandedItemKey: current.expandedItemKey === key ? null : key,
-                      })),
-                      assessmentEvaluatedAt: item.type === 'recommendation' ? assessments.get(item.recommendation.assessmentId) : undefined,
-                    } : undefined}
-                  />
+                <li key={day.key}>
+                  <DayHeading id={dayHeadingId} className="position-timeline-day-heading">
+                    {day.dateTime ? <time dateTime={day.dateTime}>{day.label}</time> : day.label}
+                  </DayHeading>
+                  <ol className="position-timeline-day-events" role="list" aria-labelledby={dayHeadingId}>
+                    {day.items.map(renderEvent)}
+                  </ol>
                 </li>
               );
             })}
+          </ul>
+        )}
+        {!inTab && items.length > 0 && (
+          <ol className="position-timeline-list" aria-label="События истории позиции">
+            {items.map(renderEvent)}
           </ol>
         )}
 

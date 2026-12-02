@@ -88,8 +88,8 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   const metrics = card.getByRole('region', { name: 'Цена и объём' });
   await expect(card.getByText('−8,24 USDT')).toBeVisible();
   await expect(metrics.getByText('163,2 USDT')).toBeVisible();
-  await expect(metrics.getByText('0,9485', { exact: true })).toBeVisible();
-  await expect(metrics.getByText('0,957', { exact: true })).toBeVisible();
+  await expect(metrics.getByText('0,9485 USDT', { exact: true })).toBeVisible();
+  await expect(metrics.getByText('0,957 USDT', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Оценить позицию' })).toBeVisible();
   await expect(card.getByRole('region', { name: 'Цена и объём' })).toBeVisible();
   await expect(card.getByRole('tab', { name: 'История' })).toHaveAttribute('aria-selected', 'false');
@@ -97,7 +97,8 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   await expect(page.getByRole('region', { name: 'Сводка' })).toContainText(/\$1\s248,57/);
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(13, 17, 24)');
   await expect(card).toHaveCSS('background-color', 'rgb(20, 28, 40)');
-  await expect(card).toHaveCSS('border-top-color', 'rgb(41, 53, 71)');
+  await expect(card).toHaveCSS('border-radius', '12px');
+  await expect(card).not.toHaveCSS('border-top-color', 'rgb(41, 53, 71)');
   await expect(page.getByText('Данные актуальны', { exact: true })).toBeInViewport();
   await expect(card).toBeInViewport({ ratio: 1 });
   const path = testInfo.outputPath('overview-xrpusdt-1707x842.png');

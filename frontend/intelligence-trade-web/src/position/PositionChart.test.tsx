@@ -143,6 +143,24 @@ describe('PositionChart', () => {
     expect(within(legend).getByText('Последняя цена')).toBeVisible();
   });
 
+  it('размещает сводку сразу после полотна и перед настройками графика', () => {
+    chartFixture();
+    render(
+      <PositionChart
+        candles={candles}
+        levels={levels}
+        dataKey="btc:1h"
+        label="График позиции"
+        presentation="open-preview"
+        afterCanvas={<div>Рыночный контекст</div>}
+      />,
+    );
+
+    const chart = screen.getByRole('group', { name: 'График позиции' });
+    expect(chart.nextElementSibling).toHaveTextContent('Рыночный контекст');
+    expect(screen.getByText('Вид графика')).toBeVisible();
+  });
+
   it('добавляет дальние уровни к авторанжу и сохраняет ручной диапазон при обновлении уровней', () => {
     const { price, series } = chartFixture();
     const previewLevels: PriceLevel[] = [

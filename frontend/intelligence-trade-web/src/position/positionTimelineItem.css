@@ -1,15 +1,53 @@
+.panel.position-timeline-preview {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.position-timeline-preview .position-timeline-filters {
+  gap: 0 var(--space-4);
+  margin-block-end: var(--space-3);
+  padding-block: 0 var(--space-2);
+}
+
+.position-timeline-day-groups,
+.position-timeline-day-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.position-timeline-day-groups {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+}
+
+.position-timeline-day-heading {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .position-timeline-item.position-timeline-item-preview {
   padding: 0;
+  border: 0;
+  border-block-start: 1px solid var(--open-position-line, var(--color-border));
+  border-radius: 0;
+  background: transparent;
 }
 
 .position-timeline-item-trigger {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 2.5rem minmax(0, 1fr) .75rem;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-2);
   width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
+  min-height: 3.4375rem;
+  padding: var(--space-1) 0;
   border: 0;
   border-radius: var(--radius-small);
   background: transparent;
@@ -20,7 +58,7 @@
 }
 
 .position-timeline-item-trigger:hover {
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
 }
 
 .position-timeline-item-trigger:focus-visible {
@@ -35,20 +73,20 @@
 }
 
 .position-timeline-item-trigger .position-timeline-time {
-  grid-column: 1;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .position-timeline-item-copy {
   display: grid;
-  grid-column: 1;
   overflow-wrap: anywhere;
 }
 
 .position-timeline-item-chevron {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+  justify-self: center;
   color: var(--color-text-muted);
+  font-size: 1.0625rem;
+  line-height: 1;
 }
 
 .position-timeline-item-trigger[aria-expanded='true'] .position-timeline-item-chevron {
@@ -56,8 +94,14 @@
 }
 
 .position-timeline-item-panel {
-  padding: 0 var(--space-3) var(--space-3);
-  border-top: 1px solid var(--color-border);
+  margin: 0 0 var(--space-2) 3rem;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  background: var(--color-surface-raised);
+}
+
+@media (max-width: 480px) {
+  .position-timeline-item-panel { margin-inline-start: 0; }
 }
 
 .position-timeline-changes {

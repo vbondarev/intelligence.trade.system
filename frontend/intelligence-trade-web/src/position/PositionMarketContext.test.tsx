@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { marketFixture } from '../test/positionFixtures';
 import { PositionMarketContext } from './PositionMarketContext';
@@ -34,6 +35,36 @@ function timeframe(overrides: Partial<MarketTimeframe>): MarketTimeframe {
 }
 
 describe('PositionMarketContext', () => {
+  it('показывает три главных показателя единого снимка и сохраняет дополнительные данные в раскрытиях', async () => {
+    const market = marketFixture();
+    const user = userEvent.setup();
+    render(<PositionMarketContext market={market} heading="h3" presentation="open-preview" />);
+
+    const region = screen.getByRole('region', { name: 'Рыночный контекст' });
+    expect(region.querySelector('time')).toHaveAttribute('datetime', market.capturedAt);
+    expect(valueOf('Последняя цена')).toBe('61 000');
+    expect(valueOf('Изменение за 24 ч')).toBe('−1,25 %');
+    expect(valueOf('Funding')).toBe('+0,01 %');
+    expect(within(region).getAllByText('Funding', { selector: 'dt' })).toHaveLength(1);
+    expect(within(region).getByText('15m', { selector: 'h4' })).not.toBeVisible();
+
+    const trends = within(region).getByText('Тренды и индикаторы', { selector: 'summary' });
+    const derivatives = within(region).getByText('Деривативы и стакан', { selector: 'summary' });
+    expect(trends.parentElement).not.toHaveAttribute('open');
+    expect(derivatives.parentElement).not.toHaveAttribute('open');
+
+    await user.click(trends);
+    expect(within(region).getByRole('heading', { name: '15m' })).toBeVisible();
+    expect(valueOf('Минимум 24ч')).toBe('59 800');
+    expect(valueOf('Максимум 24ч')).toBe('62 000');
+    expect(valueOf('Уровни 2 (1h)')).not.toBe('');
+
+    await user.click(derivatives);
+    expect(derivatives.parentElement).toHaveAttribute('open');
+    expect(valueOf('Open Interest')).toBe('52 тыс.');
+    expect(valueOf('Дисбаланс стакана 5 / 10 / 20')).not.toBe('');
+  });
+
   it.each([
     [0.0234, '+2,34 %'],
     [-0.0156, '−1,56 %'],

@@ -164,6 +164,7 @@ export function HomePage() {
   const tabbingThroughOverviewControls = useRef(false);
   const previewClose = useRef<HTMLButtonElement>(null);
   const [previewMeta, setPreviewMeta] = useState<HTMLSpanElement | null>(null);
+  const [previewSide, setPreviewSide] = useState<HTMLSpanElement | null>(null);
   const [previewActions, setPreviewActions] = useState<HTMLDivElement | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const positionsHeading = useRef<HTMLHeadingElement>(null);
@@ -769,9 +770,14 @@ export function HomePage() {
               />
             </div>
             {activePreview && (
-              <section className="panel overview-preview" id={previewId} aria-labelledby={previewTitleId}>
+              <section className={filters.view === 'current' ? 'panel overview-preview overview-preview--open' : 'panel overview-preview'} id={previewId} aria-labelledby={previewTitleId}>
                 <header className="overview-preview-header">
-                  <h2 id={previewTitleId} ref={previewHeading}>{activePreview.symbol}</h2>
+                  {filters.view === 'current' ? (
+                    <div className="open-position-title">
+                      <h2 id={previewTitleId} ref={previewHeading}>{activePreview.symbol}</h2>
+                      <span className="open-position-side" ref={setPreviewSide} />
+                    </div>
+                  ) : <h2 id={previewTitleId} ref={previewHeading}>{activePreview.symbol}</h2>}
                   <span className="overview-preview-meta" ref={setPreviewMeta} />
                   <div className="overview-preview-actions" ref={setPreviewActions} />
                   <button
@@ -791,6 +797,8 @@ export function HomePage() {
                     onAccessLost={handlePreviewAccessLoss}
                     previewMeta={previewMeta}
                     previewActions={previewActions}
+                    previewSide={previewSide}
+                    account={selectedAccount}
                     view={filters.view}
                   />
                 </Suspense>

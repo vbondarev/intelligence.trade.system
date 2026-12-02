@@ -94,118 +94,180 @@ function TimeframeCard({ label, timeframe }: { label: string; timeframe: MarketT
  * Публичный рыночный контекст инструмента. Показатели рассчитаны backend и отображаются как
  * есть; момент снимка `capturedAt` не связан с моментом оценки позиции.
  */
-export function PositionMarketContext({ market, heading: Heading = 'h2' }: { market: PositionMarket; heading?: 'h2' | 'h3' }) {
+export function PositionMarketContext({ market, heading: Heading = 'h2', presentation }: {
+  market: PositionMarket;
+  heading?: 'h2' | 'h3';
+  presentation?: 'open-preview';
+}) {
   const titleId = useId();
+  const openPreview = presentation === 'open-preview';
   const { price, derivatives, orderBook, tradeFlow, sentiment } = market;
   const change = price.price24hChangePct;
+  const title = <Heading id={titleId} className="section-title">Рыночный контекст</Heading>;
+  const captured = (
+    <p className="muted market-captured">
+      Снимок рынка: <time dateTime={market.capturedAt}>{formatTimestamp(market.capturedAt)}</time>
+    </p>
+  );
+  const priceMetrics = (
+    <>
+      <div className="metric">
+        <dt>{openPreview ? 'Последняя цена' : 'Цена'}</dt>
+        <dd>{formatPrice(price.lastPrice)}</dd>
+      </div>
+      <div className="metric">
+        <dt>{openPreview ? 'Изменение за 24 ч' : 'Изменение 24ч'}</dt>
+        <dd className={change > 0 ? 'value-positive' : change < 0 ? 'value-negative' : undefined}>
+          {formatSignedFraction(change)}
+        </dd>
+      </div>
+    </>
+  );
+  const priceRange = (
+    <>
+      <div className="metric">
+        <dt>Минимум 24ч</dt>
+        <dd>{formatPrice(price.low24h)}</dd>
+      </div>
+      <div className="metric">
+        <dt>Максимум 24ч</dt>
+        <dd>{formatPrice(price.high24h)}</dd>
+      </div>
+    </>
+  );
+  const trends = (
+    <div className="timeframe-grid">
+      {TIMEFRAMES.map(({ key, label }) => (
+        <TimeframeCard key={key} label={label} timeframe={market[key]} />
+      ))}
+    </div>
+  );
+  const funding = (
+    <div className={openPreview ? 'metric' : undefined}>
+      <dt>Funding</dt>
+      <dd>{formatFundingRate(derivatives.fundingRate)}</dd>
+    </div>
+  );
+  const derivativeMetrics = (
+    <>
+      {derivatives.nextFundingTime !== null && (
+        <div>
+          <dt>Следующий funding</dt>
+          <dd>
+            <time dateTime={derivatives.nextFundingTime}>{formatTimestamp(derivatives.nextFundingTime)}</time>
+          </dd>
+        </div>
+      )}
+      <div>
+        <dt>Open Interest</dt>
+        <dd>{formatCompact(derivatives.openInterest)}</dd>
+      </div>
+      <div>
+        <dt>Open Interest, стоимость</dt>
+        <dd>{formatCompact(derivatives.openInterestValue)}</dd>
+      </div>
+      <div>
+        <dt>Изменение OI 1ч / 4ч</dt>
+        <dd>
+          {formatSignedPercent(derivatives.openInterestChange1hPct)} /{' '}
+          {formatSignedPercent(derivatives.openInterestChange4hPct)}
+        </dd>
+      </div>
+    </>
+  );
+  const extraMetrics = (
+    <>
+      <div>
+        <dt>Спред</dt>
+        <dd>{formatPercent(price.spreadPct)}</dd>
+      </div>
+      <div>
+        <dt>Long / Short</dt>
+        <dd>
+          {formatFraction(derivatives.longRatio)} / {formatFraction(derivatives.shortRatio)}
+        </dd>
+      </div>
+      <div>
+        <dt>Премия к индексу</dt>
+        <dd>{formatPercent(derivatives.premiumVsIndexPct)}</dd>
+      </div>
+      <div>
+        <dt>Дисбаланс стакана 5 / 10 / 20</dt>
+        <dd>
+          {formatScore(orderBook.imbalanceTop5)} / {formatScore(orderBook.imbalanceTop10)} /{' '}
+          {formatScore(orderBook.imbalanceTop20)}
+        </dd>
+      </div>
+      <div>
+        <dt>Поток сделок, дельта</dt>
+        <dd>{formatSignedPercent(tradeFlow.deltaPct)}</dd>
+      </div>
+      <div>
+        <dt>Режим рынка</dt>
+        <dd>{MARKET_REGIME_LABELS[sentiment.marketRegime]}</dd>
+      </div>
+    </>
+  );
+  const additionalLevels = TIMEFRAMES.map(({ key, label }) => (
+    <div key={key}>
+      <dt>Уровни 2 ({label})</dt>
+      <dd>
+        {formatPrice(market[key].support2)} / {formatPrice(market[key].resistance2)}
+      </dd>
+    </div>
+  ));
+
+  if (openPreview) {
+    return (
+      <section className="open-position-market-context" aria-labelledby={titleId}>
+        <header className="open-position-market-heading">
+          {title}
+          {captured}
+        </header>
+        <dl className="overview-preview-metrics">
+          {priceMetrics}
+          {funding}
+        </dl>
+        <details className="open-position-disclosure">
+          <summary>Тренды и индикаторы</summary>
+          <dl className="overview-preview-metrics">{priceRange}</dl>
+          {trends}
+          <dl className="value-rows">{additionalLevels}</dl>
+        </details>
+        <details className="open-position-disclosure">
+          <summary>Деривативы и стакан</summary>
+          <dl className="value-rows">
+            {derivativeMetrics}
+            {extraMetrics}
+          </dl>
+        </details>
+      </section>
+    );
+  }
 
   return (
     <section className="panel market-context" aria-labelledby={titleId}>
-      <Heading id={titleId} className="section-title">
-        Рыночный контекст
-      </Heading>
-      <p className="muted market-captured">
-        Снимок рынка: <time dateTime={market.capturedAt}>{formatTimestamp(market.capturedAt)}</time>
-      </p>
+      {title}
+      {captured}
       <dl className="metric-grid">
-        <div className="metric">
-          <dt>Цена</dt>
-          <dd>{formatPrice(price.lastPrice)}</dd>
-        </div>
-        <div className="metric">
-          <dt>Изменение 24ч</dt>
-          <dd className={change > 0 ? 'value-positive' : change < 0 ? 'value-negative' : undefined}>
-            {formatSignedFraction(change)}
-          </dd>
-        </div>
-        <div className="metric">
-          <dt>Минимум 24ч</dt>
-          <dd>{formatPrice(price.low24h)}</dd>
-        </div>
-        <div className="metric">
-          <dt>Максимум 24ч</dt>
-          <dd>{formatPrice(price.high24h)}</dd>
-        </div>
+        {priceMetrics}
+        {priceRange}
       </dl>
 
       <h3 className="subsection-title">Тренды и индикаторы</h3>
-      <div className="timeframe-grid">
-        {TIMEFRAMES.map(({ key, label }) => (
-          <TimeframeCard key={key} label={label} timeframe={market[key]} />
-        ))}
-      </div>
+      {trends}
 
       <h3 className="subsection-title">Деривативы</h3>
       <dl className="value-rows">
-        <div>
-          <dt>Funding</dt>
-          <dd>{formatFundingRate(derivatives.fundingRate)}</dd>
-        </div>
-        {derivatives.nextFundingTime !== null && (
-          <div>
-            <dt>Следующий funding</dt>
-            <dd>
-              <time dateTime={derivatives.nextFundingTime}>{formatTimestamp(derivatives.nextFundingTime)}</time>
-            </dd>
-          </div>
-        )}
-        <div>
-          <dt>Open Interest</dt>
-          <dd>{formatCompact(derivatives.openInterest)}</dd>
-        </div>
-        <div>
-          <dt>Open Interest, стоимость</dt>
-          <dd>{formatCompact(derivatives.openInterestValue)}</dd>
-        </div>
-        <div>
-          <dt>Изменение OI 1ч / 4ч</dt>
-          <dd>
-            {formatSignedPercent(derivatives.openInterestChange1hPct)} /{' '}
-            {formatSignedPercent(derivatives.openInterestChange4hPct)}
-          </dd>
-        </div>
+        {funding}
+        {derivativeMetrics}
       </dl>
 
       <details className="market-extra">
         <summary>Дополнительно</summary>
         <dl className="value-rows">
-          <div>
-            <dt>Спред</dt>
-            <dd>{formatPercent(price.spreadPct)}</dd>
-          </div>
-          <div>
-            <dt>Long / Short</dt>
-            <dd>
-              {formatFraction(derivatives.longRatio)} / {formatFraction(derivatives.shortRatio)}
-            </dd>
-          </div>
-          <div>
-            <dt>Премия к индексу</dt>
-            <dd>{formatPercent(derivatives.premiumVsIndexPct)}</dd>
-          </div>
-          <div>
-            <dt>Дисбаланс стакана 5 / 10 / 20</dt>
-            <dd>
-              {formatScore(orderBook.imbalanceTop5)} / {formatScore(orderBook.imbalanceTop10)} /{' '}
-              {formatScore(orderBook.imbalanceTop20)}
-            </dd>
-          </div>
-          <div>
-            <dt>Поток сделок, дельта</dt>
-            <dd>{formatSignedPercent(tradeFlow.deltaPct)}</dd>
-          </div>
-          <div>
-            <dt>Режим рынка</dt>
-            <dd>{MARKET_REGIME_LABELS[sentiment.marketRegime]}</dd>
-          </div>
-          {TIMEFRAMES.map(({ key, label }) => (
-            <div key={key}>
-              <dt>Уровни 2 ({label})</dt>
-              <dd>
-                {formatPrice(market[key].support2)} / {formatPrice(market[key].resistance2)}
-              </dd>
-            </div>
-          ))}
+          {extraMetrics}
+          {additionalLevels}
         </dl>
       </details>
     </section>
