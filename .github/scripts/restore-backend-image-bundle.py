@@ -45,8 +45,8 @@ def trusted_source(run, repository, diagnostic):
         and run["status"] == "completed"
         and run["conclusion"] == "success"
         and (
-            (run["id"] == 46694873226 and run["head_branch"] == "validation/278-a03-bundle-source"
-             and run["head_sha"] == "c45a4a094bb0ad4d76852469262d8afc2dcea691")
+            (run["id"] == 46861847165 and run["run_attempt"] == 1 and run["head_branch"] == "validation/278-a04-bundle-source"
+             and run["head_sha"] == "31c4f981aff67dbb9e0a90160ce919f7f827bf00")
             if diagnostic else run["head_branch"] == "develop"
         )
     )
@@ -80,9 +80,9 @@ def validate_manifest(manifest, run, expected, repository):
 def pick_manifest(repository, expected, diagnostic, missing_diagnostic_manifest=False):
     root = f"repos/{repository}/actions"
     if missing_diagnostic_manifest:
-        sources = [api(f"{root}/runs/46294927170")]
+        sources = [api(f"{root}/runs/46763944307")]
     elif diagnostic:
-        sources = [api(f"{root}/runs/46694873226")]
+        sources = [api(f"{root}/runs/46861847165")]
     else:
         sources = api(f"{root}/workflows/build.yml/runs?branch=develop&event=push&status=success&per_page=25")["workflow_runs"]
     for run in sources:
