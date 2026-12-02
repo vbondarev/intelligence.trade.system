@@ -8,6 +8,14 @@ async function openMarket(page: Page, missingFunding = false) {
   await page.route('**/bff/auth/session', route => route.fulfill({
     json: { authenticated: true, user: { userId: 'market-test', subject: 'market-test' } },
   }));
+  await page.route('**/bff/auth/session/timing', route => route.fulfill({
+    json: { serverTimeUtc: '2026-12-02T15:00:00Z', expiresAtUtc: '2026-12-02T16:00:00Z' },
+  }));
+  await page.routeWebSocket('**/bff/hubs/v1/updates', socket => {
+    socket.onMessage(message => {
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
+    });
+  });
   const market = marketFixture({ positionId: 'btc', symbol: 'XRPUSDT' });
   await page.route('**/bff/me/positions/btc/market', route => missingFunding
     ? route.fulfill({ status: 503 })
@@ -38,7 +46,11 @@ test('данные XRP SHORT доступны на четырёх интерва
   const turn = market.getByRole('button', { name: 'На весь экран', exact: true });
   await expect(market.getByText('Funding Rate', { exact: true })).toBeVisible();
   await expect(market.getByText('0,0000 %')).toBeVisible();
-  await expect(market.getByText(/Следующее начисление/)).toBeVisible();
+  const nextFunding = market.getByText(/Следующее начисление/);
+  await expect(nextFunding).toBeVisible();
+  const secondarySize = await nextFunding.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  const rateSize = await market.getByText('0,0000 %').evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  expect(secondarySize).toBeLessThan(rateSize);
   await expect(market.getByText('Вид графика', { exact: true })).toHaveCount(0);
   await expect(market.getByText('Данные графика и ценовые уровни', { exact: true })).toHaveCount(0);
   const dataButton = market.getByRole('button', { name: 'Данные свечей' });

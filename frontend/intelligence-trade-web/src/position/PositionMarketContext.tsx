@@ -121,7 +121,7 @@ export function OpenPositionMarketFacts({ market }: { market: PositionMarket | n
           <dt>Funding Rate</dt>
           <dd>{funding === undefined ? 'Нет данных' : funding === 0 ? '0,0000 %' : formatFundingRate(funding)}</dd>
           {nextFundingTime && (
-            <dd className="muted">
+            <dd className="muted open-position-next-funding">
               Следующее начисление: <time dateTime={nextFundingTime}>{formatTimestamp(nextFundingTime)}</time>
             </dd>
           )}

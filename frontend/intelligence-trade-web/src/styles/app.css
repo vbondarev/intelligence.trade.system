@@ -2039,6 +2039,12 @@ h3.position-timeline-summary {
   margin: 0 0 var(--space-2);
 }
 
+.open-position-market-facts .open-position-next-funding {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-small);
+  font-weight: 400;
+}
+
 .open-position-chart-help {
   flex-basis: 100%;
 }
