@@ -1,7 +1,8 @@
 import { Modal } from '@mantine/core';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { extendSession, fetchSessionTiming, type SessionTiming } from './authApi';
 import { useAuth } from './authContext';
+import { SessionDialogOpenContext } from './sessionDialogContext';
 
 const WARNING_MS = 120_000;
 const POLL_MS = 60_000;
@@ -17,7 +18,12 @@ const SESSION_DIALOG_TRANSITION = {
 
 type Deadline = { kind: 'unknown' | 'active' } | { kind: 'warning'; expiresAt: number };
 
-export function SessionDeadline({ onLogin }: { onLogin: () => void }) {
+function subscribeToFullscreen(notify: () => void) {
+  document.addEventListener('fullscreenchange', notify);
+  return () => document.removeEventListener('fullscreenchange', notify);
+}
+
+export function SessionDeadline({ onLogin, children }: { onLogin: () => void; children?: ReactNode }) {
   const { sessionExpired, captureTimingCheck, expireSession, restoreSession } = useAuth();
   const expired = sessionExpired === true;
   const [deadline, setDeadline] = useState<Deadline>({ kind: 'unknown' });
@@ -142,6 +148,8 @@ export function SessionDeadline({ onLogin }: { onLogin: () => void }) {
   const warning = !expired && deadline.kind === 'warning';
   const warningDismissed = warning && dismissed !== undefined && dismissed === deadline.expiresAt;
   const opened = expired || (warning && !warningDismissed);
+  // Диалог в portal получает фокус после выхода графика из нативного полноэкранного режима.
+  const fullscreen = useSyncExternalStore(subscribeToFullscreen, () => Boolean(document.fullscreenElement));
   const dismiss = () => {
     if (warning && !extending) setDismissed(deadline.expiresAt);
   };
@@ -161,7 +169,7 @@ export function SessionDeadline({ onLogin }: { onLogin: () => void }) {
         </button>
       )}
       <Modal.Root
-        opened={opened}
+        opened={opened && !fullscreen}
         onClose={dismiss}
         closeOnClickOutside={false}
         closeOnEscape={!expired && !extending}
@@ -195,6 +203,7 @@ export function SessionDeadline({ onLogin }: { onLogin: () => void }) {
           </div>
         </Modal.Content>
       </Modal.Root>
+      <SessionDialogOpenContext value={opened}>{children}</SessionDialogOpenContext>
     </>
   );
 }

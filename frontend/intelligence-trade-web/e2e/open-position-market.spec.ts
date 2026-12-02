@@ -135,6 +135,44 @@ test('при отказе fullscreen разворачивает график в 
   await expect(turn).toBeFocused();
 });
 
+for (const mode of ['native', 'fallback'] as const) {
+  test(`предупреждение о сессии закрывает разворот графика (${mode}) и позволяет продлить сессию`, async ({ page, browserName }) => {
+    test.skip(mode === 'native' && browserName !== 'chromium', 'Нативный полноэкранный режим проверяется в Chromium');
+    if (mode === 'fallback') {
+      await page.addInitScript(() => {
+        HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('Fullscreen unavailable'));
+      });
+    }
+    const { market } = await openMarket(page);
+    const turn = market.getByRole('button', { name: 'На весь экран', exact: true });
+    await turn.click();
+    await expect(market.getByRole('dialog', { name: 'График позиции' })).toHaveAttribute('data-chart-fullscreen', mode);
+    if (mode === 'native') {
+      await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    }
+
+    await page.route('**/bff/auth/session/timing', route => route.fulfill({
+      json: { serverTimeUtc: '2026-12-02T15:00:00Z', expiresAtUtc: '2026-12-02T15:01:55Z' },
+    }));
+    await page.route('**/bff/auth/antiforgery', route => route.fulfill({ json: { requestToken: 'market-test-token' } }));
+    await page.route('**/bff/auth/session/extend', route => route.fulfill({
+      json: { serverTimeUtc: '2026-12-02T15:00:00Z', expiresAtUtc: '2026-12-02T16:00:00Z' },
+    }));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+    const warning = page.getByRole('dialog', { name: 'Сессия скоро завершится' });
+    const extend = warning.getByRole('button', { name: 'Продлить сессию' });
+    await expect(market.locator('[data-chart-fullscreen]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    await expect(extend).toBeFocused();
+    const extension = page.waitForRequest(request => request.url().endsWith('/bff/auth/session/extend') && request.method() === 'POST');
+    await extend.click();
+    await extension;
+    await expect(warning).toBeHidden();
+    await expect(turn).toBeVisible();
+  });
+}
+
 test('восстановление свечей оставляет меню закрытым и сохраняет фокус графика', async ({ page }) => {
   const { market, refreshCandles } = await openMarket(page);
   const actions = market.getByRole('button', { name: 'Действия графика' });

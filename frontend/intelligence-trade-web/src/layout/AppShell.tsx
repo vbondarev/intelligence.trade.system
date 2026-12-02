@@ -166,10 +166,11 @@ export function AppShell() {
         </>
       )}
       <main ref={mainRef} id="main-content" className="app-main" tabIndex={-1}>
-        <SessionDeadline key={sessionInstance} onLogin={() => startLoginAfterExpiry(returnRoute.current)} />
-        {!sessionExpired && user && (
-          <RealtimeProvider key={user.userId}><DataUpdatesShell /></RealtimeProvider>
-        )}
+        <SessionDeadline key={sessionInstance} onLogin={() => startLoginAfterExpiry(returnRoute.current)}>
+          {!sessionExpired && user && (
+            <RealtimeProvider key={user.userId}><DataUpdatesShell /></RealtimeProvider>
+          )}
+        </SessionDeadline>
       </main>
     </div>
   );

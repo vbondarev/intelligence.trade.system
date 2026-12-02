@@ -1,5 +1,6 @@
 import { Menu } from '@mantine/core';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { SessionDialogOpenContext } from '../auth/sessionDialogContext';
 
 type FullscreenMode = 'native' | 'fallback' | null;
 
@@ -24,8 +25,13 @@ export function OpenPositionMarketChartControls({
   const toggle = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const [menuOpened, setMenuOpened] = useState(false);
-  const restoreLayout = useRef(restoreView);
-  useLayoutEffect(() => { restoreLayout.current = restoreView; }, [restoreView]);
+  const sessionDialogOpen = useContext(SessionDialogOpenContext);
+  const dialogOpen = useRef(sessionDialogOpen);
+  const chartLayout = useRef({ preserveView, restoreView });
+  useLayoutEffect(() => {
+    dialogOpen.current = sessionDialogOpen;
+    chartLayout.current = { preserveView, restoreView };
+  }, [preserveView, restoreView, sessionDialogOpen]);
   const lastMode = useRef<FullscreenMode>(null);
   const requestPending = useRef(false);
   const [mode, setMode] = useState<FullscreenMode>(null);
@@ -54,8 +60,9 @@ export function OpenPositionMarketChartControls({
 
   useLayoutEffect(() => {
     const previous = lastMode.current;
-    if (previous !== mode) restoreLayout.current();
+    if (previous !== mode) chartLayout.current.restoreView();
     lastMode.current = mode;
+    if (sessionDialogOpen) return;
     if (mode && active) {
       toggle.current?.focus({ preventScroll: true });
     } else if (previous) {
@@ -64,20 +71,26 @@ export function OpenPositionMarketChartControls({
         return () => cancelAnimationFrame(frame);
       }
     }
-  }, [active, mode]);
+  }, [active, mode, sessionDialogOpen]);
 
   useLayoutEffect(() => {
-    if (active) return;
+    if (active && !sessionDialogOpen) return;
+    const element = workspace.current;
+    const native = element && document.fullscreenElement === element;
+    if (sessionDialogOpen && (mode === 'fallback' || native)) chartLayout.current.preserveView();
     if (mode === 'fallback') {
-      const frame = requestAnimationFrame(() => setMode(null));
+      const frame = requestAnimationFrame(() => {
+        setMenuOpened(false);
+        setMode(null);
+      });
       return () => cancelAnimationFrame(frame);
     }
-    if (document.fullscreenElement === workspace.current) void document.exitFullscreen().catch(() => {});
-  }, [active, mode]);
+    if (native) void document.exitFullscreen().catch(() => {});
+  }, [active, mode, sessionDialogOpen]);
 
   useLayoutEffect(() => {
     const hidden: HTMLElement[] = [];
-    if (!mode || !active) return;
+    if (!mode || !active || sessionDialogOpen) return;
     for (let element: Element | null = workspace.current; element && element !== document.body; element = element.parentElement) {
       for (const sibling of element.parentElement?.children ?? []) {
         if (sibling !== element && sibling instanceof HTMLElement && !sibling.inert) {
@@ -87,12 +100,12 @@ export function OpenPositionMarketChartControls({
       }
     }
     return () => { hidden.forEach(element => { element.removeAttribute('inert'); }); };
-  }, [active, mode]);
+  }, [active, mode, sessionDialogOpen]);
 
   async function changeFullscreen() {
     setMenuOpened(false);
     const element = workspace.current;
-    if (!element || requestPending.current) return;
+    if (!element || requestPending.current || dialogOpen.current) return;
     preserveView();
     if (mode === 'fallback') {
       setMode(null);
@@ -103,10 +116,10 @@ export function OpenPositionMarketChartControls({
       try {
         await element.requestFullscreen();
       } catch {
-        if (element.isConnected && element.getClientRects().length) setMode('fallback');
+        if (!dialogOpen.current && element.isConnected && element.getClientRects().length) setMode('fallback');
       } finally {
         requestPending.current = false;
-        if (document.fullscreenElement === element && (!element.isConnected || !element.getClientRects().length)) {
+        if (document.fullscreenElement === element && (dialogOpen.current || !element.isConnected || !element.getClientRects().length)) {
           await document.exitFullscreen().catch(() => {});
         }
       }
