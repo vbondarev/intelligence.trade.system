@@ -15,6 +15,7 @@ import {
   CHANGE_CAUSE_LABELS,
   CHANGE_KIND_LABELS,
   TIMELINE_TYPE_LABELS,
+  formatTimelineTime,
   snapshotChanges,
   snapshotRows,
   timelineItemSummary,
@@ -49,8 +50,12 @@ export function PositionTimelineItem({ item, settlementAsset, presentation }: Po
   const type = TIMELINE_TYPE_LABELS[item.type];
   const summary = timelineItemSummary(item);
   const timestamp = (
-    <time className="position-timeline-time" dateTime={item.occurredAt}>
-      {formatTimestamp(item.occurredAt)}
+    <time
+      className="position-timeline-time"
+      dateTime={item.occurredAt}
+      title={presentation ? formatTimestamp(item.occurredAt) : undefined}
+    >
+      {presentation ? formatTimelineTime(item.occurredAt) : formatTimestamp(item.occurredAt)}
     </time>
   );
   const details = (
@@ -87,7 +92,7 @@ export function PositionTimelineItem({ item, settlementAsset, presentation }: Po
           <strong id={summaryId}>{summary}</strong>
           <span id={typeId} className="position-timeline-type">{type}</span>
         </span>
-        <span className="position-timeline-item-chevron" aria-hidden="true">▸</span>
+        <span className="position-timeline-item-chevron" aria-hidden="true">›</span>
       </button>
       <div id={detailsId} className="position-timeline-item-panel" hidden={!presentation.expanded}>
         {presentation.expanded && details}

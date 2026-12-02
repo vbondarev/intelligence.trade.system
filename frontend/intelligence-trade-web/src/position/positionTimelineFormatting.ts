@@ -27,6 +27,52 @@ export const TIMELINE_FILTER_LABELS: Record<PositionTimelineItemType, string> = 
   recommendation: 'Рекомендации',
 };
 
+const DAY_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+const TIME_FORMAT = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+interface TimelineDay {
+  key: string;
+  dateTime: string | null;
+  label: string;
+  items: PositionTimelineItem[];
+}
+
+export function formatTimelineTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : TIME_FORMAT.format(date);
+}
+
+/** Границы дней определяются в локальном времени браузера без перестановки событий. */
+export function groupTimelineByDay(items: readonly PositionTimelineItem[]): TimelineDay[] {
+  const groups: TimelineDay[] = [];
+  const occurrences = new Map<string, number>();
+  for (const item of items) {
+    const date = new Date(item.occurredAt);
+    const valid = !Number.isNaN(date.getTime());
+    const dateTime = valid
+      ? [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+          .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, '0'))
+          .join('-')
+      : null;
+    const previous = groups.at(-1);
+    if (previous && previous.dateTime === dateTime) {
+      previous.items.push(item);
+      continue;
+    }
+
+    const day = dateTime ?? 'unknown';
+    const occurrence = occurrences.get(day) ?? 0;
+    occurrences.set(day, occurrence + 1);
+    groups.push({
+      key: `${day}-${occurrence}`,
+      dateTime,
+      label: valid ? DAY_FORMAT.format(date) : 'Дата недоступна',
+      items: [item],
+    });
+  }
+  return groups;
+}
+
 /** Подписи наблюдаемых изменений: ни одна из них не утверждает факт исполнения ордера. */
 export const CHANGE_KIND_LABELS: Record<PositionChangeKind, string> = {
   new: 'Позиция обнаружена',

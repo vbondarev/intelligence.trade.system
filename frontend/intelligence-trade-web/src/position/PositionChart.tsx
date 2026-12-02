@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   CandlestickSeries,
   ColorType,
@@ -20,6 +20,7 @@ interface PositionChartProps {
   dataKey: string;
   label: string;
   presentation?: 'open-preview';
+  afterCanvas?: ReactNode;
 }
 
 const COLORS = {
@@ -79,7 +80,7 @@ function viewDescription(view: ChartView | null) {
  * компонента и удаляется при unmount; данные и price lines обновляются без пересоздания chart.
  * Размер следует за контейнером через встроенный `ResizeObserver` (`autoSize`).
  */
-export function PositionChart({ candles, levels, dataKey, label, presentation }: PositionChartProps) {
+export function PositionChart({ candles, levels, dataKey, label, presentation, afterCanvas }: PositionChartProps) {
   const openPreview = presentation === 'open-preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -411,6 +412,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation }:
   return (
     <>
       <div ref={containerRef} className="position-chart" role="group" aria-label={label} />
+      {afterCanvas}
       {openPreview && levels.length > 0 && (
         <ul className="position-chart-levels" role="list" aria-label="Ценовые уровни">
           {levels.map(({ kind, title, price, color }) => (
@@ -426,7 +428,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation }:
         <a href="https://www.tradingview.com/">Графики TradingView</a>{' '}
         <span lang="en">TradingView Lightweight Charts™ · Copyright © 2025 TradingView, Inc.</span>
       </p>
-      <details className="chart-controls">
+      <details className={openPreview ? 'chart-controls open-position-disclosure' : 'chart-controls'}>
         <summary>Вид графика</summary>
         <p>{viewDescription(view)}</p>
         {candles.length < 2 && <p>Для прокрутки и масштаба нужны как минимум две свечи.</p>}

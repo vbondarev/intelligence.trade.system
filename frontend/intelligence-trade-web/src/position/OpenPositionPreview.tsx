@@ -13,11 +13,39 @@ import { PositionRecommendation } from './PositionRecommendation';
 import {
   ACTION_LABELS,
   RECOMMENDATION_STATUS_LABELS,
+  assessmentQualityRows,
+  assessmentStatusRows,
   formatPrice,
   isPast,
+  openPositionQuoteAsset,
   reasonCodeLabel,
 } from './positionFormatting';
 import type { PositionDetails, PositionEvaluation as Evaluation } from './positionTypes';
+
+const localDay = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', month: 'numeric', day: 'numeric' });
+const shortDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
+const shortTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+export function OpenPositionTime({ value, calendarDay }: { value: string; calendarDay: number }) {
+  const date = new Date(value);
+  const full = formatTimestamp(value);
+  if (Number.isNaN(date.getTime())) return <time dateTime={value}>{full}</time>;
+  const current = new Date(calendarDay);
+  const time = shortTime.format(date);
+  let label = time;
+  if (date.getFullYear() !== current.getFullYear()) label = full;
+  else if (localDay.format(date) !== localDay.format(current)) label = `${shortDay.format(date)}, ${time}`;
+  return (
+    <time dateTime={value} title={full}>
+      <span aria-hidden="true">{label}</span><span className="screen-reader-only">{full}</span>
+    </time>
+  );
+}
+
+function priceInAsset(value: number | null, quoteAsset: string | null): string {
+  const formatted = formatPrice(value);
+  return value !== null && quoteAsset ? `${formatted} ${quoteAsset}` : formatted;
+}
 
 export function OpenPositionActions({ position, busy, onEvaluate }: {
   position: PositionDetails | null;
@@ -40,10 +68,12 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
           className="button button-secondary overview-icon-button open-position-assess"
           aria-label="Оценить позицию"
           aria-disabled={busy || position === null}
+          aria-busy={busy}
           onClick={() => { if (position !== null) onEvaluate(); }}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 15l4-6 4 3 4-7 3 2" />
+            <path d="M3.5 20v-2.5M7 20v-5M10.5 20v-3" />
             <circle cx="15.5" cy="15" r="4.5" />
             <path d="m18.7 18.2 3.2 3.2" />
           </svg>
@@ -53,19 +83,29 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
   );
 }
 
-export function OpenPositionAssessment({ evaluation, now, marketCapturedAt, children }: {
+export function OpenPositionAssessment({ evaluation, now, calendarDay, marketCapturedAt, children }: {
   evaluation: Evaluation | null;
   now: number;
+  calendarDay: number;
   marketCapturedAt: string | null;
   children: ReactNode;
 }) {
   const titleId = useId();
   const recommendation = evaluation?.recommendation;
   const reason = recommendation?.action.reasonCodes[0] ?? recommendation?.reasonCodes[0];
+  const warnings = evaluation ? [
+    ...assessmentStatusRows({ assessment: evaluation.assessment, marketCapturedAt, now }),
+    ...assessmentQualityRows(evaluation.assessment),
+  ].filter(({ className }) => className === 'data-state-warning') : [];
 
   return (
     <section className="panel open-position-recommendation" aria-labelledby={titleId}>
-      <h3 id={titleId} className="section-title">Рекомендация</h3>
+      <header className="open-position-recommendation-header">
+        <h3 id={titleId} className="section-title">Рекомендация</h3>
+        {evaluation && (
+          <span>Последняя оценка <OpenPositionTime value={evaluation.assessment.evaluatedAt} calendarDay={calendarDay} /></span>
+        )}
+      </header>
       {children}
       {evaluation && (
         <>
@@ -76,23 +116,19 @@ export function OpenPositionAssessment({ evaluation, now, marketCapturedAt, chil
                   {ACTION_LABELS[recommendation.action.value]}
                 </p>
                 {reason && <p>{reasonCodeLabel(reason)}</p>}
-                <p className="muted">
-                  Рекомендация сформирована <time dateTime={recommendation.createdAt}>{formatTimestamp(recommendation.createdAt)}</time>
-                </p>
-                {recommendation.status !== 'active' && <p className="muted">{RECOMMENDATION_STATUS_LABELS[recommendation.status]}</p>}
+                {recommendation.status !== 'active' && <p className="data-state-warning">{RECOMMENDATION_STATUS_LABELS[recommendation.status]}</p>}
                 {recommendation.status !== 'expired' && isPast(recommendation.validUntil, now) && (
                   <p className="data-state-warning">Рекомендация утратила временную валидность</p>
                 )}
               </>
             ) : <p>Рекомендации для этой оценки нет.</p>}
-            <p className="muted">
-              Последняя оценка <time dateTime={evaluation.assessment.evaluatedAt}>{formatTimestamp(evaluation.assessment.evaluatedAt)}</time>
-            </p>
-            {isPast(evaluation.assessment.validUntil, now) && (
-              <p className="data-state-warning">Оценка утратила временную валидность</p>
+            {warnings.length > 0 && (
+              <ul className="data-state open-position-warnings" aria-label="Предупреждения оценки">
+                {warnings.map(({ className, label }) => <li key={label} className={className}>{label}</li>)}
+              </ul>
             )}
           </div>
-          <details className="overview-disclosure">
+          <details className="overview-disclosure open-position-disclosure">
             <summary>Обоснование оценки</summary>
             <PositionEvaluation assessment={evaluation.assessment} marketCapturedAt={marketCapturedAt} now={now} />
             <PositionRecommendation recommendation={evaluation.recommendation} now={now} />
@@ -103,33 +139,37 @@ export function OpenPositionAssessment({ evaluation, now, marketCapturedAt, chil
   );
 }
 
-export function OpenPositionSummary({ position }: { position: PositionDetails }) {
+export function OpenPositionSummary({ position, exchange }: { position: PositionDetails; exchange: string | null }) {
   const priceTitle = useId();
   const levelTitle = useId();
+  const quoteAsset = openPositionQuoteAsset(position, exchange);
   return (
     <div className="open-position-summary">
       <section aria-labelledby={priceTitle}>
         <h3 id={priceTitle} className="section-title">Цена и объём</h3>
         <dl className="overview-preview-metrics">
-          <div><dt>Средняя цена входа</dt><dd>{formatPrice(position.averageEntryPrice)}</dd></div>
-          <div><dt>Mark (сохранённая)</dt><dd>{formatPrice(position.markPrice)}</dd></div>
+          <div><dt>Средняя цена входа</dt><dd>{priceInAsset(position.averageEntryPrice, quoteAsset)}</dd></div>
+          <div><dt>Mark · сохранённая</dt><dd>{priceInAsset(position.markPrice, quoteAsset)}</dd></div>
           <div><dt>Стоимость позиции</dt><dd>{formatAssetAmount(position.positionValue, position.settlementAsset)}</dd></div>
         </dl>
       </section>
       <section aria-labelledby={levelTitle}>
-        <h3 id={levelTitle} className="section-title">Уровни позиции</h3>
+        <div className="open-position-group-heading">
+          <h3 id={levelTitle} className="section-title">Уровни позиции</h3>
+          {quoteAsset && <span className="muted">{quoteAsset}</span>}
+        </div>
         <dl className="overview-preview-metrics">
           <div><dt>Stop Loss</dt><dd>{formatPrice(position.stopLoss)}</dd></div>
           <div><dt>Take Profit</dt><dd>{formatPrice(position.takeProfit)}</dd></div>
-          <div><dt>Цена ликвидации</dt><dd>{formatPrice(position.liquidationPrice)}</dd></div>
+          <div><dt>Ликвидация</dt><dd>{formatPrice(position.liquidationPrice)}</dd></div>
         </dl>
       </section>
-      <details className="overview-disclosure">
+      <details className="overview-disclosure open-position-disclosure">
         <summary>Размер, плечо и безубыток</summary>
         <dl className="overview-preview-metrics">
           <div><dt>Размер</dt><dd>{formatNumber(position.size)}</dd></div>
           <div><dt>Плечо</dt><dd>{formatLeverage(position.leverage)}</dd></div>
-          <div><dt>Безубыток</dt><dd>{formatPrice(position.breakEvenPrice)}</dd></div>
+          <div><dt>Безубыток</dt><dd>{priceInAsset(position.breakEvenPrice, quoteAsset)}</dd></div>
         </dl>
       </details>
     </div>

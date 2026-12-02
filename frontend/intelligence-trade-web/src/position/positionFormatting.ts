@@ -10,6 +10,8 @@ import type {
   MarketTrend,
   MomentumState,
   PositionAction,
+  PositionAssessment,
+  PositionDetails,
   PositionNotEvaluableReason,
   PricePosition,
   RecommendationConditionScope,
@@ -319,4 +321,35 @@ function signed(value: number, explicitPlus: boolean): string {
   }
 
   return explicitPlus && value > 0 ? '+' : '';
+}
+
+function qualityClass(quality: AssessmentDataQuality): string {
+  return quality === 'freshCompleteReliable' ? 'data-state-ok' : 'data-state-warning';
+}
+
+export function assessmentStatusRows({ assessment, marketCapturedAt, now }: { assessment: PositionAssessment; marketCapturedAt: string | null; now: number }) {
+  const expired = isPast(assessment.validUntil, now);
+  const newerMarket = marketCapturedAt !== null && isLaterThan(marketCapturedAt, assessment.inputIdentity.marketCapturedAt);
+  return [
+    { className: expired ? 'data-state-warning' : 'data-state-ok', label: expired ? 'Оценка утратила временную валидность' : 'Оценка действительна' },
+    ...(newerMarket ? [{ className: 'data-state-warning', label: 'Рыночный контекст новее снимка, использованного в оценке' }] : []),
+    ...(assessment.isLegacy ? [{ className: 'data-state-warning', label: 'Оценка сохранена в устаревшем формате' }] : []),
+  ];
+}
+
+export function assessmentQualityRows(assessment: PositionAssessment) {
+  const { dataQuality } = assessment;
+  return [
+    { className: qualityClass(dataQuality.overall), label: `Итог: ${DATA_QUALITY_LABELS[dataQuality.overall]}` },
+    { className: qualityClass(dataQuality.market), label: `Рынок: ${DATA_QUALITY_LABELS[dataQuality.market]}` },
+    { className: qualityClass(dataQuality.portfolio), label: `Портфель: ${DATA_QUALITY_LABELS[dataQuality.portfolio]}` },
+    { className: dataQuality.safetyState === 'allowed' ? 'data-state-ok' : 'data-state-warning', label: `Безопасность: ${SAFETY_STATE_LABELS[dataQuality.safetyState]}` },
+    { className: assessment.portfolioRiskDecision === 'allowed' ? 'data-state-ok' : 'data-state-warning', label: RISK_DECISION_LABELS[assessment.portfolioRiskDecision] },
+  ];
+}
+
+export function openPositionQuoteAsset(position: PositionDetails, exchange: string | null): string | null {
+  if (exchange !== 'Bybit') return null;
+  if (position.marketCategory === 'inverse') return 'USD';
+  return position.settlementAsset === 'USDT' || position.settlementAsset === 'USDC' ? position.settlementAsset : null;
 }

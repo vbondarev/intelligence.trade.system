@@ -1259,13 +1259,15 @@ describe('HomePage position navigation', () => {
     await act(async () => detail.resolve(jsonResponse(positionFixture({
       side: 'short', positionValue: 432, unrealizedPnl: -11, averageEntryPrice: null, markPrice: 0.958,
     }))));
-    expect(await within(card).findByText('SHORT', { exact: true })).toBeVisible();
+    const direction = await within(card).findByText('SHORT', { exact: true });
+    expect(direction.parentElement).toBe(within(card).getByRole('heading', { name: 'BTCUSDT' }).parentElement);
+    expect(within(card).getByText('Bybit', { exact: true })).toBeVisible();
     expect(within(card).getByText(/Данные позиции/).querySelector('time')).toHaveAttribute('datetime', '2026-10-12T09:00:00Z');
     expect(within(card).getByText('−11 USDT')).toBeVisible();
     const metrics = within(card).getByRole('region', { name: 'Цена и объём' });
     expect(valueOf(metrics, 'Стоимость позиции')).toBe('432 USDT');
     expect(valueOf(metrics, 'Средняя цена входа')).toBe('—');
-    expect(valueOf(metrics, 'Mark (сохранённая)')).toBe('0,958');
+    expect(valueOf(metrics, 'Mark · сохранённая')).toBe('0,958 USDT');
     expect(ticker).toHaveAccessibleName('BTCUSDT · 0,15 LONG');
 
     lost = true;
