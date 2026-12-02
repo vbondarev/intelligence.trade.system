@@ -37,9 +37,9 @@ function runRealtimeDriver(environment: string[]) {
   if (!manifest || (project !== 'backend' && project !== 'browser-e2e-webkit')) {
     throw new Error('Missing A-06 driver image proof or unexpected Compose project.');
   }
-  const expected = JSON.parse(readFileSync(manifest, 'utf8')).images[driver]?.id;
+  const expected = JSON.parse(readFileSync(manifest, 'utf8')).images[driver]?.platform_manifest;
   if (typeof expected !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expected)) {
-    throw new Error('Invalid A-06 driver image ID.');
+    throw new Error('Invalid driver platform manifest digest.');
   }
   const container = `a06-${project}-${randomUUID()}`;
   const browser = project === 'backend' ? 'chromium' : 'mobile-webkit';
@@ -49,14 +49,22 @@ function runRealtimeDriver(environment: string[]) {
       ...composeArgs.slice(0, -2), '-f', driverOverlay, '--profile', 'ci',
       'run', '--name', container, '--no-deps', '--pull', 'never', ...args, driver,
     ], { cwd: repository, timeout: 120000, encoding: 'utf8', stdio: 'pipe' });
-    const inspection = execFileSync('docker', [
-      'inspect', '--format', '{{.Id}} {{.Image}}', container,
-    ], { encoding: 'utf8', timeout: 15000 }).trim();
-    const [containerId, imageId] = inspection.split(' ');
-    if (!containerId || imageId !== expected) {
-      throw new Error('Realtime E2E driver did not use the verified image.');
+    const [inspection] = JSON.parse(execFileSync('docker', [
+      'container', 'inspect', container,
+    ], { encoding: 'utf8', timeout: 15000 }));
+    const actual = inspection.ImageManifestDescriptor?.digest;
+    const labels = inspection.Config?.Labels;
+    const network = project === 'backend' ? 'trade-agent-network' : 'browser-e2e-webkit-network';
+    const networks = Object.keys(inspection.NetworkSettings?.Networks ?? {});
+    if (!inspection.Id || actual !== expected) {
+      throw new Error(`Realtime E2E driver expected ${expected} linux/amd64, got ${actual}.`);
     }
-    console.log(`ITS278 realtime-driver ${browser} ${project} ${containerId} ${imageId}`);
+    if (labels?.['com.docker.compose.project'] !== project ||
+        labels?.['com.docker.compose.service'] !== driver ||
+        networks.length !== 1 || networks[0] !== network) {
+      throw new Error(`Realtime E2E driver used an unexpected project or network for ${browser}.`);
+    }
+    console.log(`ITS278 realtime-driver ${browser} ${project} ${inspection.Id} ${actual} ${network}`);
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Realtime E2E driver failed with status ${result.status}.`);
   } finally {

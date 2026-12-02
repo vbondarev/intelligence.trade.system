@@ -67,6 +67,9 @@ done
 stamp "$project up start"
 owns_stack=1
 timeout 180s "${webkit[@]}" up -d --no-build --pull never "${services[@]}"
+if [[ -n "${BACKEND_BUNDLE_MANIFEST:-}" ]]; then
+  python3 "$repo_dir/.github/scripts/check-backend-bundle-compose.py" mobile-webkit "${webkit[@]}"
+fi
 for service in "${services[@]}"; do
   primary_id="$("${primary[@]}" ps -aq "$service")"
   webkit_id="$("${webkit[@]}" ps -aq "$service")"

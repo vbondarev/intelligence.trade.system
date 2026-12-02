@@ -186,7 +186,7 @@ jobs:
           if [[ "$docs_only" == true ]]; then
             emit_route docs "All changed paths are in the documentation/instructions whitelist."
           elif [[ "$EVENT_NAME" == pull_request && "$ui_only" == true ]]; then
-            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a06-flr && "$PILOT_BASE" == validation/278-a06-flr-base ]]; then
+            if [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a09-flr && "$PILOT_BASE" == validation/278-a09-flr-base ]]; then
               case "$GITHUB_RUN_ATTEMPT" in
                 1|2|7|9) mode=F ;;
                 3|5|10) mode=L ;;
@@ -196,9 +196,13 @@ jobs:
               echo "pilot_mode=$mode" >> "$GITHUB_OUTPUT"
               echo "ITS278 F/L/R mode=$mode head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
               if [[ "$mode" == F ]]; then
-                emit_route full "A-06 full control on an otherwise ui-only change."
+                emit_route full "A-09 full route on an otherwise ui-only change."
                 exit 0
               fi
+            elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a09-control-r && "$PILOT_BASE" == validation/278-a09-control-r-base ]]; then
+              [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+              echo "pilot_mode=R" >> "$GITHUB_OUTPUT"
+              echo "ITS278 F/L/R mode=R head=$PR_HEAD_SHA base=$PR_BASE_SHA merge=$GITHUB_SHA attempt=$GITHUB_RUN_ATTEMPT"
             elif [[ "$PILOT_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$PILOT_HEAD" == validation/278-a06-fallback && "$PILOT_BASE" == validation/278-a06-fallback-base ]]; then
               echo "pilot_mode=fallback" >> "$GITHUB_OUTPUT"
             fi
@@ -781,8 +785,8 @@ jobs:
           if [[ -n "${BACKEND_BUNDLE_OVERLAY:-}" ]]; then
             docker tag intelligence-trade-web:ci backend-frontend:latest
             compose+=(-f "$BACKEND_BUNDLE_OVERLAY")
-            "${compose[@]}" --profile ci up -d --no-build "${services[@]}"
-            python3 .github/scripts/check-backend-bundle-compose.py "${compose[@]}" --profile ci
+            "${compose[@]}" --profile ci up -d --no-build --pull never "${services[@]}"
+            python3 .github/scripts/check-backend-bundle-compose.py chromium "${compose[@]}" --profile ci
           else
             "${compose[@]}" --profile ci up -d --build "${services[@]}"
           fi

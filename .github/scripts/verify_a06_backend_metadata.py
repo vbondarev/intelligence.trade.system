@@ -92,7 +92,8 @@ def registry_document(package, media, digest, token):
     return json.loads(raw)
 
 
-def registry_image_id(package, digest, token):
+def registry_platform_image(package, digest, token):
+    platform_manifest = digest
     manifest = registry_document(package, "manifests", digest, token)
     if "manifests" in manifest:
         descriptors = [
@@ -102,12 +103,17 @@ def registry_image_id(package, digest, token):
         ]
         if len(descriptors) != 1:
             raise ValueError("Expected exactly one Linux amd64 image")
-        manifest = registry_document(package, "manifests", descriptors[0]["digest"], token)
+        platform_manifest = descriptors[0]["digest"]
+        manifest = registry_document(package, "manifests", platform_manifest, token)
     image_id = manifest["config"]["digest"]
     config = registry_document(package, "blobs", image_id, token)
     if (config["os"], config["architecture"]) != ("linux", "amd64"):
         raise ValueError("Unexpected image platform")
-    return image_id
+    return platform_manifest, image_id
+
+
+def registry_image_id(package, digest, token):
+    return registry_platform_image(package, digest, token)[1]
 
 
 def verify_registry(repository, original):

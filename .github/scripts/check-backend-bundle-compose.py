@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 manifest = json.loads(Path(os.environ["BACKEND_BUNDLE_MANIFEST"]).read_text(encoding="utf-8"))
-command = sys.argv[1:]
+stack, *command = sys.argv[1:]
 if not command:
     raise SystemExit("Expected Compose command")
 required = {"api", "bff", "identity", "identity-migrations"}
@@ -17,9 +17,13 @@ for service, image in manifest["images"].items():
     if service in required and len(ids) != 1:
         raise SystemExit(f"Expected one Compose container for {service}")
     for container in ids:
-        actual = subprocess.check_output(
-            ["docker", "inspect", "--format", "{{.Image}}", container], text=True
-        ).strip()
-        if actual != image["id"]:
-            raise SystemExit(f"Unexpected Compose image for {service}")
-print(f"Verified backend images in {command[-1]}", flush=True)
+        actual, = json.loads(subprocess.check_output(["docker", "container", "inspect", container], text=True))
+        expected = image.get("platform_manifest", image["id"])
+        if "platform_manifest" in image:
+            found = (actual.get("ImageManifestDescriptor") or {}).get("digest")
+        else:
+            found = actual["Image"]
+        if found != expected:
+            raise SystemExit(f"{stack}/{service}: expected manifest {expected} linux/amd64, got {found}")
+        print(f"ITS278 running-image {stack} {service} {actual['Id']} {found}", flush=True)
+print(f"Verified backend images in {stack}", flush=True)

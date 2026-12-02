@@ -43,8 +43,8 @@ chmod a+rx "$cert_dir"
 chmod a+r "$cert_dir/identity.pfx"
 started=1
 if [[ -n "${BACKEND_BUNDLE_OVERLAY:-}" ]]; then
-  "${compose[@]}" up -d --no-build
-  python3 "$repo_dir/.github/scripts/check-backend-bundle-compose.py" "${compose[@]}"
+  "${compose[@]}" up -d --no-build --pull never
+  python3 "$repo_dir/.github/scripts/check-backend-bundle-compose.py" https "${compose[@]}"
 else
   "${compose[@]}" up -d --build
 fi

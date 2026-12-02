@@ -9,7 +9,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
 from verify_a06_backend_metadata import (
-    FINGERPRINT, PRODUCER_RUN, PROOF_FILE, producer_manifest, read_proof, verify_registry,
+    FINGERPRINT, PRODUCER_RUN, PROOF_FILE, producer_manifest, read_proof,
+    registry_platform_image, registry_token, verify_registry,
 )
 
 PLATFORM = "linux/amd64"
@@ -104,7 +105,24 @@ def pick_manifest(repository, expected, diagnostic):
     raise ValueError("No compatible trusted backend image manifest")
 
 
-def pull(image):
+def pull_image(service, image, package, token):
+    root_digest = image["ref"].split("@", 1)[1]
+    platform_manifest, config_digest = registry_platform_image(package, root_digest, token)
+    if config_digest != image["id"]:
+        raise ValueError(f"{service}: expected config {image['id']}, got {config_digest} for {PLATFORM}")
+    command("docker", "pull", "--platform", PLATFORM, image["ref"], timeout=100)
+    local, = json.loads(command("docker", "image", "inspect", "--platform", PLATFORM, image["ref"]))
+    descriptor = local.get("Descriptor") or {}
+    actual_manifest = descriptor.get("digest")
+    platform = f"{local.get('Os')}/{local.get('Architecture')}"
+    if actual_manifest != platform_manifest or platform != PLATFORM:
+        raise ValueError(f"{service}: expected manifest {platform_manifest} {PLATFORM}, got {actual_manifest} {platform}")
+    print(f"ITS278 loaded-image {service} {root_digest} {platform_manifest} {config_digest} {platform} {local['Id']}",
+          flush=True)
+    return service, {**image, "platform_manifest": platform_manifest}
+
+
+def pull_legacy(image):
     command("docker", "pull", "--platform", PLATFORM, image["ref"], timeout=100)
     actual = command("docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image["ref"])
     if actual != f"{image['id']} {PLATFORM}":
@@ -152,7 +170,16 @@ def run():
         print(f"Bundle lookup and inputs: {monotonic() - start:.3f}s", flush=True)
         start = monotonic()
         with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(pull, manifest["images"].values()))
+            if diagnostic:
+                package = f"{repository.lower()}-ci-backend"
+                token = registry_token(package)
+
+                def load(entry):
+                    return pull_image(*entry, package, token)
+
+                manifest["images"] = dict(pool.map(load, manifest["images"].items()))
+            else:
+                list(pool.map(pull_legacy, manifest["images"].values()))
         for service, image in manifest["images"].items():
             command("docker", "tag", image["ref"], f"backend-{service}:latest")
         command("docker", "tag", manifest["images"]["bff"]["ref"], "intelligence-trade-system-bff:ci")
@@ -172,7 +199,7 @@ def run():
         driver_overlay = runner_temp / "backend-a06-driver.compose.yaml"
         driver_overlay.write_text(
             "services:\n  realtime-e2e-driver:\n    image: backend-realtime-e2e-driver:latest\n"
-            "    build: !reset null\n    pull_policy: never\n", encoding="utf-8",
+            "    build: !reset null\n    pull_policy: never\n    platform: linux/amd64\n", encoding="utf-8",
         )
         with environment.open("a", encoding="utf-8") as handle:
             handle.write(f"A06_DRIVER_OVERLAY={driver_overlay}\n")
