@@ -39,3 +39,5 @@
   --topbar-height: 3.5rem;
   --side-nav-width: 15rem;
 }
+
+:root { --ci-route-validation-spacing: 4px; }
