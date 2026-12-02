@@ -32,10 +32,9 @@ test('пауза сохраняется при переходе к позици�
   await expect(sizeValue).toHaveText('0,15');
   const market = card.getByRole('tab', { name: 'Рынок' });
   await market.click();
-  await card.getByRole('button', { name: 'Данные свечей' }).click();
-  const candles = page.getByRole('table', { name: /Свечи BTCUSDT/ });
-  await expect(candles.getByRole('row')).toHaveCount(201);
-  await page.getByRole('dialog', { name: 'Данные свечей' }).getByRole('button', { name: 'Закрыть' }).click();
+  await expect(card.getByRole('button', { name: 'Действия графика' })).toBeEnabled();
+  const candles = card.getByRole('group', { name: /Свечной график BTCUSDT/ }).locator('canvas').first();
+  await expect(candles).toBeVisible();
   await card.getByRole('tab', { name: 'История' }).click();
   const history = page.getByRole('region', { name: 'История позиции' });
   await history.getByRole('button', { name: 'Показать ещё' }).click();
@@ -64,7 +63,8 @@ test('пауза сохраняется при переходе к позици�
   await expect(pause).toBeFocused();
   await expect(sizeValue).toHaveText('2');
   await market.click();
-  await expect(candles.getByRole('row')).toHaveCount(201);
+  await expect(candles).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Действия графика' })).toBeEnabled();
 });
 
 test('logout во время возобновления удаляет снимок и завершает реальную BFF-сессию', async ({ page }) => {

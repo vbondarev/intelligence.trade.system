@@ -158,6 +158,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const [activeTab, setActiveTab] = useState<OpenPreviewTab>('summary');
   const [hasOpenedMarket, setHasOpenedMarket] = useState(false);
   const chartLayout = useRef<PositionChartLayout>(null);
+  const [allChartLevels, setAllChartLevels] = useState(false);
   const [position, setPosition] = useState<Load<Position> | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [market, setMarket] = useState<Load<PositionMarket> | null>(null);
@@ -603,6 +604,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
       presentation={chartPresentation}
       layout={openPreview ? chartLayout : undefined}
+      onLevelsModeChange={openPreview ? setAllChartLevels : undefined}
     />
   );
   const chartData = (
@@ -615,7 +617,6 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       dataUnavailable={currentCandles?.error != null && currentCandles.value === null}
       showingPreviousData={currentCandles?.error != null && currentCandles.value !== null}
       levelsIncomplete={currentPosition === null || currentMarket === null || currentPosition.error !== null || currentMarket.error !== null}
-      presentation={chartPresentation}
     />
   );
   const marketDetails = openPreview ? (
@@ -623,7 +624,6 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       <OpenPositionMarketChartControls
         active={activeTab === 'market'}
         titleId={chartTitleId}
-        positionId={id}
         heading={(
           <div>
             <SectionHeading id={chartTitleId} className="section-title">График позиции</SectionHeading>
@@ -632,7 +632,9 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
         )}
         intervals={chartIntervals}
         facts={<>{marketStatus}<OpenPositionMarketFacts market={marketValue} /></>}
-        data={chartData}
+        levelsAvailable={chartCandles.length > 0 && levels.length > 0}
+        allLevels={allChartLevels}
+        toggleLevels={() => chartLayout.current?.toggleLevels()}
         preserveView={() => chartLayout.current?.capture()}
         restoreView={() => chartLayout.current?.restore()}
       >

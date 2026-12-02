@@ -2045,10 +2045,6 @@ h3.position-timeline-summary {
   font-weight: 400;
 }
 
-.open-position-chart-help {
-  flex-basis: 100%;
-}
-
 .open-position-chart-panel .position-chart:focus-visible {
   outline: 2px solid var(--color-accent-text);
   outline-offset: 2px;
@@ -2077,24 +2073,4 @@ body:has([data-chart-fullscreen='fallback']) {
 .open-position-chart-panel[data-chart-fullscreen] .position-chart,
 .open-position-chart-panel:fullscreen .position-chart {
   height: clamp(15.75rem, 64dvh, 48rem);
-}
-
-.open-position-chart-data {
-  box-sizing: border-box;
-  width: min(44rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-control-border);
-  border-radius: var(--radius-small);
-  padding: var(--space-4);
-}
-
-.open-position-chart-data::backdrop {
-  background: rgb(0 0 0 / 60%);
-}
-
-.open-position-chart-data header {
-  justify-content: space-between;
 }

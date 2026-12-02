@@ -22,7 +22,6 @@ interface PositionChartDataProps {
   dataUnavailable: boolean;
   showingPreviousData: boolean;
   levelsIncomplete: boolean;
-  presentation?: 'open-preview';
 }
 
 export function PositionChartData({
@@ -34,10 +33,10 @@ export function PositionChartData({
   dataUnavailable,
   showingPreviousData,
   levelsIncomplete,
-  presentation,
 }: PositionChartDataProps) {
-  const data = (
-    <>
+  return (
+    <details className="chart-data">
+      <summary>Данные графика и ценовые уровни</summary>
       <p>{symbol} · интервал {interval} · время UTC</p>
       {loading && <p>Свечи загружаются.</p>}
       {dataUnavailable && <p>Данные свечей недоступны.</p>}
@@ -85,13 +84,6 @@ export function PositionChartData({
           </table>
         </div>
       ) : !levelsIncomplete && <p>Ценовые уровни отсутствуют.</p>}
-    </>
-  );
-
-  return presentation === 'open-preview' ? data : (
-    <details className="chart-data">
-      <summary>Данные графика и ценовые уровни</summary>
-      {data}
     </details>
   );
 }

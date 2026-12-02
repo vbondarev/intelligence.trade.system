@@ -49,11 +49,11 @@ async function openChart(page: Page, script: string, preview = false) {
   }));
   await page.route(`${fixtureUrl}chart.js`, (route) => route.fulfill({ contentType: 'text/javascript', body: script }));
   await page.goto(url);
-  if (preview) await page.getByRole('button', { name: 'Управление графиком' }).click();
-  else await page.getByText('Вид графика', { exact: true }).click();
+  if (!preview) await page.getByText('Вид графика', { exact: true }).click();
   await expect.poll(async () => (await readChart(page))?.logical ?? null).not.toBeNull();
   const initial = await appliedChart(page);
-  await page.getByRole('button', { name: 'Увеличить масштаб времени' }).click();
+  if (preview) await page.getByRole('group', { name: 'График позиции' }).press('+');
+  else await page.getByRole('button', { name: 'Увеличить масштаб времени' }).click();
   await expect.poll(async () => (await appliedChart(page)).time).not.toEqual(initial.time);
   const before = await appliedChart(page);
   await expectStatus(page, before);
@@ -159,18 +159,19 @@ test.describe('Отмена масштаба графика', () => {
   });
   for (const all of [false, true]) {
     test(`отмена touch-жеста сохраняет обе шкалы и режим уровней (${all})`, async ({ page }) => {
-      const { undo } = await openChart(page, script, true);
+      await openChart(page, script, true);
       if (all) {
-        await page.getByRole('button', { name: 'Показать все уровни' }).click();
+        await page.getByRole('button', { name: 'Действия графика' }).click();
+        await page.getByRole('menuitem', { name: 'Показать все уровни' }).click();
         await expect.poll(async () => (await appliedChart(page)).price.to).toBeGreaterThan(139);
       }
       const before = await appliedChart(page);
       const pinch = await pinchOn(page);
       await pinch(before, 'touchCancel');
       await expectRestored(page, before);
-      await expect(undo).toBeDisabled();
-      await expect(page.getByRole('button', { name: all ? 'Вернуться к свечам' : 'Показать все уровни' }))
-        .toHaveAttribute('aria-pressed', String(all));
+      await expect(page.getByRole('button', { name: 'Отменить изменение вида' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Действия графика' }).click();
+      await expect(page.getByRole('menuitem', { name: all ? 'Вернуться к свечам' : 'Показать все уровни' })).toBeVisible();
     });
   }
 
@@ -186,11 +187,16 @@ test.describe('Отмена масштаба графика', () => {
     const bounds = (await chart.boundingBox())!;
     const plot = { x: bounds.width / 2, y: 100 };
     const axis = { x: bounds.width - 8, y: 100 };
-    await page.getByRole('button', { name: 'Показать все уровни' }).click();
+    const menu = page.getByRole('button', { name: 'Действия графика' });
+    await menu.click();
+    await page.getByRole('menuitem', { name: 'Показать все уровни' }).click();
     await expect.poll(async () => (await appliedChart(page)).price.to).toBeGreaterThan(139);
     await expect.poll(async () => (await appliedChart(page)).price.from).toBeLessThan(.18);
     await chart.dblclick({ position: plot });
-    await expect(page.getByRole('button', { name: 'Вернуться к свечам' })).toBeVisible();
+    await menu.click();
+    const back = page.getByRole('menuitem', { name: 'Вернуться к свечам' });
+    await expect(back).toBeVisible();
+    await back.press('Escape');
     await chart.dblclick({ position: axis });
     await expect.poll(async () => (await appliedChart(page)).price.to).toBeLessThan(1);
     expect(await page.getByRole('list', { name: 'Ценовые уровни' }).innerText()).toBe(legend);

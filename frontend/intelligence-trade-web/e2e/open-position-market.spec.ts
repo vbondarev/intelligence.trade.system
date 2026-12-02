@@ -53,34 +53,50 @@ test('данные XRP SHORT доступны на четырёх интерва
   expect(secondarySize).toBeLessThan(rateSize);
   await expect(market.getByText('Вид графика', { exact: true })).toHaveCount(0);
   await expect(market.getByText('Данные графика и ценовые уровни', { exact: true })).toHaveCount(0);
-  const dataButton = market.getByRole('button', { name: 'Данные свечей' });
-  for (const [interval, label] of [['15m', '15 мин'], ['1h', '1 ч'], ['4h', '4 ч'], ['1d', '1 д']]) {
+  await expect(market.getByRole('button', { name: 'Данные свечей' })).toHaveCount(0);
+  await expect(market.getByRole('button', { name: 'Управление графиком' })).toHaveCount(0);
+  await expect(market.locator('dialog')).toHaveCount(0);
+  await expect(market.getByRole('table', { name: /Свечи|Ценовые уровни/ })).toHaveCount(0);
+  const menu = market.getByRole('button', { name: 'Действия графика' });
+  await expect(market.getByRole('button', { name: 'Показать все уровни' })).toHaveCount(0);
+  for (const label of ['15 мин', '1 ч', '4 ч', '1 д']) {
     await market.getByRole('button', { name: label, exact: true }).click();
-    await expect(market.getByRole('button', { name: 'Показать все уровни' })).toBeEnabled();
-    await dataButton.click();
-    const data = market.getByRole('dialog', { name: 'Данные свечей' });
-    await expect(data.getByRole('table', { name: `Свечи XRPUSDT, ${interval}, UTC` }).getByRole('row')).toHaveCount(81);
-    await expect(data.getByRole('row', { name: /Ликвидация/ })).toContainText('139,78232036');
-    await data.getByRole('button', { name: 'Закрыть' }).click();
-    await expect(dataButton).toBeFocused();
+    await expect(market.getByRole('group', { name: `Свечной график XRPUSDT, интервал ${label}` })).toBeVisible();
+    await expect(menu).toBeEnabled();
+    await expect(market.getByRole('list', { name: 'Ценовые уровни' })).toContainText('139,78232036');
   }
   const chart = market.getByRole('group', { name: /^Свечной график XRPUSDT/ });
+  await chart.focus();
+  await expect(chart).toBeFocused();
   await chart.press('+');
   await chart.press('ArrowUp');
   await turn.click();
   const exit = market.getByRole('button', { name: 'Выйти из полного экрана' });
   await expect(exit).toBeFocused();
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
-  await dataButton.click();
-  await page.keyboard.press('Escape');
-  await expect(dataButton).toBeFocused();
-  await exit.press('Escape');
+  await menu.press('Enter');
+  const showAll = market.getByRole('menuitem', { name: 'Показать все уровни' });
+  await expect(showAll).toBeVisible();
+  await showAll.press('Enter');
+  await menu.press('Enter');
+  const back = market.getByRole('menuitem', { name: 'Вернуться к свечам' });
+  await expect(back).toBeVisible();
+  await back.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(exit).toBeVisible();
+  await menu.press('Escape');
   await expect(turn).toBeFocused();
   await expect(market.getByRole('button', { name: '1 д', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await turn.click();
   await expect(exit).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => document.exitFullscreen());
   await expect(turn).toBeFocused();
+
+  await page.goto('/app/positions/btc');
+  await page.getByText('Данные графика и ценовые уровни', { exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Свечи XRPUSDT, 1h, UTC' }).getByRole('row')).toHaveCount(81);
+  await page.getByText('Вид графика', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Увеличить масштаб времени' })).toBeVisible();
 });
 
 test('при отказе fullscreen разворачивает график в приложении и различает пустые свечи и недоступный рынок', async ({ page }) => {
@@ -98,11 +114,11 @@ test('при отказе fullscreen разворачивает график в 
   await expect(workspace).toHaveAttribute('data-chart-fullscreen', 'fallback');
   await expect(workspace.getByRole('region', { name: 'Рыночный контекст' })).toBeVisible();
   await expect(workspace.getByRole('region', { name: 'Рыночный контекст' }).getByRole('button', { name: 'Повторить' })).toBeVisible();
-  await workspace.getByRole('button', { name: 'Данные свечей' }).click();
-  const data = workspace.getByRole('dialog', { name: 'Данные свечей' });
-  await expect(data.getByText('Свечей для выбранного интервала нет.')).toBeVisible();
-  expect(await data.evaluate(element => element.getBoundingClientRect().width)).toBeLessThanOrEqual(320);
-  await data.getByRole('button', { name: 'Закрыть' }).click();
+  await expect(workspace.getByText('Свечей для интервала 4 ч нет.')).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Действия графика' })).toBeDisabled();
+  await expect(workspace.locator('dialog')).toHaveCount(0);
+  await expect(workspace.getByRole('table', { name: /Свечи|Ценовые уровни/ })).toHaveCount(0);
+  expect(await workspace.evaluate(element => element.getBoundingClientRect().width)).toBeLessThanOrEqual(320);
   await workspace.getByRole('button', { name: 'Выйти из полного экрана' }).click();
   await expect(turn).toBeFocused();
 });

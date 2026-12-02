@@ -1,4 +1,5 @@
-import { useRef } from 'react';
+import { MantineProvider } from '@mantine/core';
+import { useRef, useState } from 'react';
 import { OpenPositionMarketChartControls } from '../../../src/position/OpenPositionMarketChartControls';
 import { createRoot } from 'react-dom/client';
 import { PositionChart } from '../../../src/position/PositionChart';
@@ -19,14 +20,18 @@ const levels = preview ? [
 
 function Fixture() {
   const layout = useRef(null);
+  const [allLevels, setAllLevels] = useState(false);
   const chart = <PositionChart candles={candles} levels={levels} dataKey="btc:1h" label="График позиции"
-    presentation={preview ? 'open-preview' : undefined} layout={preview ? layout : undefined} />;
+    presentation={preview ? 'open-preview' : undefined} layout={preview ? layout : undefined} onLevelsModeChange={preview ? setAllLevels : undefined} />;
   return preview ? (
-    <OpenPositionMarketChartControls active titleId="test-chart" positionId="btc"
-      heading={<h2 id="test-chart">График</h2>} intervals={null} facts={null} data={null}
+    <MantineProvider>
+      <OpenPositionMarketChartControls active titleId="test-chart"
+      heading={<h2 id="test-chart">График</h2>} intervals={null} facts={null}
+      levelsAvailable allLevels={allLevels} toggleLevels={() => layout.current?.toggleLevels()}
       preserveView={() => layout.current?.capture()} restoreView={() => layout.current?.restore()}>
       {chart}
-    </OpenPositionMarketChartControls>
+      </OpenPositionMarketChartControls>
+    </MantineProvider>
   ) : chart;
 }
 
