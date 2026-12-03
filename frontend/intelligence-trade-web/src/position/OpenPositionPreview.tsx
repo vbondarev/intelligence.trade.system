@@ -17,10 +17,11 @@ import {
   assessmentStatusRows,
   formatPrice,
   isPast,
-  openPositionQuoteAsset,
   reasonCodeLabel,
 } from './positionFormatting';
 import type { PositionDetails, PositionEvaluation as Evaluation } from './positionTypes';
+import { OpenPositionAmount } from './OpenPositionAmount';
+import { openPositionMarketUnits } from './openPositionMarketUnits';
 
 const localDay = new Intl.DateTimeFormat('ru-RU', { year: 'numeric', month: 'numeric', day: 'numeric' });
 const shortDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
@@ -40,11 +41,6 @@ export function OpenPositionTime({ value, calendarDay }: { value: string; calend
       <span aria-hidden="true">{label}</span><span className="screen-reader-only">{full}</span>
     </time>
   );
-}
-
-function priceInAsset(value: number | null, quoteAsset: string | null): string {
-  const formatted = formatPrice(value);
-  return value !== null && quoteAsset ? `${formatted} ${quoteAsset}` : formatted;
 }
 
 export function OpenPositionActions({ position, busy, onEvaluate }: {
@@ -142,36 +138,38 @@ export function OpenPositionAssessment({ evaluation, now, calendarDay, marketCap
 export function OpenPositionSummary({ position, exchange }: { position: PositionDetails; exchange: string | null }) {
   const priceTitle = useId();
   const levelTitle = useId();
-  const quoteAsset = openPositionQuoteAsset(position, exchange);
+  const parametersTitle = useId();
+  const { price, size } = openPositionMarketUnits(position, exchange);
   return (
     <div className="open-position-summary">
       <section aria-labelledby={priceTitle}>
-        <h3 id={priceTitle} className="section-title">Цена и объём</h3>
-        <dl className="overview-preview-metrics">
-          <div><dt>Средняя цена входа</dt><dd>{priceInAsset(position.averageEntryPrice, quoteAsset)}</dd></div>
-          <div><dt>Mark · сохранённая</dt><dd>{priceInAsset(position.markPrice, quoteAsset)}</dd></div>
-          <div><dt>Стоимость позиции</dt><dd>{formatAssetAmount(position.positionValue, position.settlementAsset)}</dd></div>
+        <h3 id={priceTitle} className="section-title">Цена</h3>
+        <dl className="overview-preview-metrics open-position-summary-prices">
+          <div><dt>Средняя цена входа</dt><dd><OpenPositionAmount value={formatPrice(position.averageEntryPrice)} unit={price} /></dd></div>
+          <div>
+            <dt>Mark</dt>
+            <dd><OpenPositionAmount value={formatPrice(position.markPrice)} unit={price} /></dd>
+            <dd className="open-position-unit">Сохранённая цена позиции</dd>
+          </div>
         </dl>
       </section>
       <section aria-labelledby={levelTitle}>
-        <div className="open-position-group-heading">
-          <h3 id={levelTitle} className="section-title">Уровни позиции</h3>
-          {quoteAsset && <span className="muted">{quoteAsset}</span>}
-        </div>
-        <dl className="overview-preview-metrics">
-          <div><dt>Stop Loss</dt><dd>{formatPrice(position.stopLoss)}</dd></div>
-          <div><dt>Take Profit</dt><dd>{formatPrice(position.takeProfit)}</dd></div>
-          <div><dt>Ликвидация</dt><dd>{formatPrice(position.liquidationPrice)}</dd></div>
+        <h3 id={levelTitle} className="section-title">Уровни позиции</h3>
+        <dl className="overview-preview-metrics open-position-summary-levels">
+          <div><dt>Stop Loss</dt><dd><OpenPositionAmount value={formatPrice(position.stopLoss)} unit={price} /></dd></div>
+          <div><dt>Take Profit</dt><dd><OpenPositionAmount value={formatPrice(position.takeProfit)} unit={price} /></dd></div>
+          <div><dt>Ликвидация</dt><dd><OpenPositionAmount value={formatPrice(position.liquidationPrice)} unit={price} /></dd></div>
         </dl>
       </section>
-      <details className="overview-disclosure open-position-disclosure">
-        <summary>Размер, плечо и безубыток</summary>
-        <dl className="overview-preview-metrics">
-          <div><dt>Размер</dt><dd>{formatNumber(position.size)}</dd></div>
+      <section aria-labelledby={parametersTitle}>
+        <h3 id={parametersTitle} className="section-title">Параметры позиции</h3>
+        <dl className="overview-preview-metrics open-position-summary-parameters">
+          <div><dt>Стоимость позиции</dt><dd><OpenPositionAmount value={formatAssetAmount(position.positionValue, '').trimEnd()} unit={position.settlementAsset} /></dd></div>
+          <div><dt>Размер</dt><dd><OpenPositionAmount value={formatNumber(position.size)} unit={size} /></dd></div>
           <div><dt>Плечо</dt><dd>{formatLeverage(position.leverage)}</dd></div>
-          <div><dt>Безубыток</dt><dd>{priceInAsset(position.breakEvenPrice, quoteAsset)}</dd></div>
+          <div><dt>Безубыток</dt><dd><OpenPositionAmount value={formatPrice(position.breakEvenPrice)} unit={price} /></dd></div>
         </dl>
-      </details>
+      </section>
     </div>
   );
 }

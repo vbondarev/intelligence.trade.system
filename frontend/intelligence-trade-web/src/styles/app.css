@@ -1383,8 +1383,7 @@ h2.section-title {
 }
 .open-position-recommendation:not(:has(details)) { padding-bottom: var(--space-2); }
 
-.open-position-recommendation-header,
-.open-position-group-heading {
+.open-position-recommendation-header {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1458,8 +1457,21 @@ h2.section-title {
 }
 
 .open-position-summary .section-title { margin: 0; font-size: .9375rem; }
-.open-position-summary .open-position-disclosure { padding-top: 0; }
+.open-position-summary { container: position-summary / inline-size; }
 .open-position-summary dl { padding-block: var(--space-1); }
+.open-position-summary .open-position-summary-prices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.open-position-summary .open-position-summary-levels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.open-position-summary .open-position-summary-parameters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.open-position-preview .open-position-unit {
+  color: var(--color-text-muted);
+  font-size: .875em;
+  font-weight: 400;
+}
+
+@container position-summary (width < 30rem) {
+  .open-position-summary .open-position-summary-levels { grid-template-columns: minmax(0, 1fr); }
+  .open-position-summary .open-position-summary-parameters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .open-position-preview .chart-header .segmented { flex-wrap: wrap; }
 
 @media (max-width: 500px) {
@@ -1467,9 +1479,6 @@ h2.section-title {
   .overview-preview--open:has(.open-position-preview) .overview-preview-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "title close" "meta meta" "actions actions";
-  }
-  .overview-preview--open .open-position-summary .overview-preview-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2033,10 +2042,6 @@ h3.position-timeline-summary {
 
 .open-position-market-facts {
   margin-block: var(--space-3);
-}
-
-.open-position-market-facts .market-captured {
-  margin: 0 0 var(--space-2);
 }
 
 .open-position-market-facts .open-position-next-funding {

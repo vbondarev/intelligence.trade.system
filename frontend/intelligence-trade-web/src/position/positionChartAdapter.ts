@@ -1,7 +1,8 @@
-import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
+import type { CandlestickData, HistogramData, UTCTimestamp, WhitespaceData } from 'lightweight-charts';
 import type { ChartInterval, MarketCandle, MarketTimeframe, PositionDetails, PositionMarket } from './positionTypes';
 
 export type ChartCandle = CandlestickData<UTCTimestamp>;
+export type ChartVolume = HistogramData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
 
 export type PriceLevelKind = 'entry' | 'breakEven' | 'stopLoss' | 'takeProfit' | 'liquidation' | 'support' | 'resistance' | 'lastPrice';
 
@@ -26,10 +27,17 @@ const LEVEL_STYLES: Record<PriceLevelKind, { title: string; color: string; dashe
 
 const OPEN_PREVIEW_TITLES: Partial<Record<PriceLevelKind, string>> = {
   entry: 'Цена входа',
+  breakEven: 'Безубыток',
   stopLoss: 'Stop Loss',
   takeProfit: 'Take Profit',
   liquidation: 'Ликвидация',
+  support: 'Поддержка',
+  resistance: 'Сопротивление',
 };
+
+export function isMarketPriceLevel({ kind }: PriceLevel): boolean {
+  return kind === 'support' || kind === 'resistance' || kind === 'lastPrice';
+}
 
 const TIMEFRAME_BY_INTERVAL: Record<ChartInterval, 'm15' | 'h1' | 'h4' | 'd1'> = {
   '15m': 'm15',
@@ -44,8 +52,8 @@ const TIMEFRAME_BY_INTERVAL: Record<ChartInterval, 'm15' | 'h1' | 'h4' | 'd1'> =
  * повторе времени сохраняется последняя полученная свеча, потому что библиотека требует
  * уникальные timestamps.
  */
-export function toChartCandles(items: readonly MarketCandle[]): ChartCandle[] {
-  const byTime = new Map<number, ChartCandle>();
+function normalizedCandles(items: readonly MarketCandle[]) {
+  const byTime = new Map<number, { candle: ChartCandle; volume: number }>();
   for (const item of items) {
     const milliseconds = Date.parse(item.openTimeUtc);
     if (
@@ -59,16 +67,28 @@ export function toChartCandles(items: readonly MarketCandle[]): ChartCandle[] {
     }
 
     const time = Math.floor(milliseconds / 1000) as UTCTimestamp;
-    byTime.set(time, { time, open: item.open, high: item.high, low: item.low, close: item.close });
+    byTime.set(time, { candle: { time, open: item.open, high: item.high, low: item.low, close: item.close }, volume: item.volume });
   }
 
-  return [...byTime.values()].sort((left, right) => left.time - right.time);
+  return [...byTime.values()].sort((left, right) => left.candle.time - right.candle.time);
 }
 
-/**
- * В открытой карточке используются уровни сделки и последняя цена рыночного снимка.
- * На отдельном графике остаются уровни позиции и support/resistance выбранного timeframe.
- */
+export function toChartCandles(items: readonly MarketCandle[]): ChartCandle[] {
+  return normalizedCandles(items).map(({ candle }) => candle);
+}
+
+export function toOpenPositionChartData(items: readonly MarketCandle[]): { candles: ChartCandle[]; volumes: ChartVolume[] } {
+  const accepted = normalizedCandles(items);
+  return {
+    candles: accepted.map(({ candle }) => candle),
+    volumes: accepted.map(({ candle, volume }) => Number.isFinite(volume) && volume >= 0 ? ({
+      time: candle.time,
+      value: volume,
+      color: candle.close >= candle.open ? '#72d9a899' : '#ff98a799',
+    }) : { time: candle.time }),
+  };
+}
+
 export function toPriceLevels(
   position: PositionDetails | null,
   market: PositionMarket | null,
@@ -78,10 +98,13 @@ export function toPriceLevels(
   const timeframe: MarketTimeframe | null = market === null ? null : market[TIMEFRAME_BY_INTERVAL[interval]];
   const values: [PriceLevelKind, number | null | undefined][] = presentation === 'open-preview' ? [
     ['entry', position?.averageEntryPrice],
+    ['breakEven', position?.breakEvenPrice],
     ['stopLoss', position?.stopLoss],
     ['takeProfit', position?.takeProfit],
     ['liquidation', position?.liquidationPrice],
     ['lastPrice', market?.price.lastPrice],
+    ['support', timeframe?.support1],
+    ['resistance', timeframe?.resistance1],
   ] : [
     ['entry', position?.averageEntryPrice],
     ['breakEven', position?.breakEvenPrice],

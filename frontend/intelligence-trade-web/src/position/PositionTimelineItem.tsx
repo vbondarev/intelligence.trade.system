@@ -48,7 +48,7 @@ export function PositionTimelineItem({ item, settlementAsset, presentation }: Po
   const summaryId = useId();
   const detailsId = useId();
   const type = TIMELINE_TYPE_LABELS[item.type];
-  const summary = timelineItemSummary(item);
+  const summary = timelineItemSummary(item, presentation ? 'open-preview' : undefined);
   const timestamp = (
     <time
       className="position-timeline-time"
@@ -67,7 +67,7 @@ export function PositionTimelineItem({ item, settlementAsset, presentation }: Po
           mode={presentation ? 'changes' : 'snapshots'}
         />
       )}
-      {item.type === 'evaluation' && <EvaluationDetails evaluation={item.evaluation} />}
+      {item.type === 'evaluation' && <EvaluationDetails evaluation={item.evaluation} preview={Boolean(presentation)} />}
       {item.type === 'recommendation' && (
         <RecommendationDetails
           recommendation={item.recommendation}
@@ -143,9 +143,10 @@ function PositionChangeDetails({
 }) {
   return (
     <div className="position-timeline-body">
-      <p className="muted position-timeline-note">
+      {mode === 'changes' && <ChangedValues change={change} settlementAsset={settlementAsset} />}
+      {mode === 'snapshots' && <p className="muted position-timeline-note">
         Изменение зафиксировано по наблюдению позиции и не является подтверждённым ордером или исполнением.
-      </p>
+      </p>}
       <ValueRows
         rows={[
           { label: 'Изменение', value: CHANGE_KIND_LABELS[change.kind] },
@@ -154,7 +155,10 @@ function PositionChangeDetails({
           { label: 'Номер изменения', value: String(change.sequence) },
         ]}
       />
-      {mode === 'changes' ? <ChangedValues change={change} settlementAsset={settlementAsset} /> : (
+      {mode === 'changes' && <p className="muted position-timeline-note">
+        Изменение зафиксировано по наблюдению позиции и не является подтверждённым ордером или исполнением.
+      </p>}
+      {mode === 'snapshots' && (
         <div className="position-timeline-snapshots">
           <section className="position-timeline-snapshot">
             <h4 className="evaluation-heading">До</h4>
@@ -178,9 +182,9 @@ function ChangedValues({ change, settlementAsset }: { change: PositionTimelinePo
   if (change.kind === 'new' || change.before === null) {
     return (
       <section className="position-timeline-snapshot">
-        {change.kind !== 'new' && <p className="muted">Предыдущее состояние не сохранено.</p>}
         <h4 className="evaluation-heading">{change.kind === 'new' ? 'Первое сохранённое состояние' : 'После'}</h4>
         <ValueRows rows={snapshotRows(change.after, settlementAsset)} label="Состояние после изменения" />
+        {change.kind !== 'new' && <p className="muted">Предыдущее состояние не сохранено.</p>}
       </section>
     );
   }
@@ -212,11 +216,39 @@ function qualityClass(quality: AssessmentDataQuality): string {
 
 // Истёкшая validUntil не помечается как проблема: историческая оценка остаётся фактом
 // момента её выполнения.
-function EvaluationDetails({ evaluation }: { evaluation: PositionTimelineEvaluation }) {
+function EvaluationDetails({ evaluation, preview }: { evaluation: PositionTimelineEvaluation; preview: boolean }) {
   const { dataQuality } = evaluation;
+  const overall = <li className={qualityClass(dataQuality.overall)}>Итог: {DATA_QUALITY_LABELS[dataQuality.overall]}</li>;
+  const details = <>
+    <li className={qualityClass(dataQuality.market)}>Рынок: {DATA_QUALITY_LABELS[dataQuality.market]}</li>
+    <li className={qualityClass(dataQuality.portfolio)}>Портфель: {DATA_QUALITY_LABELS[dataQuality.portfolio]}</li>
+  </>;
+  const decisions = <>
+    <li className={dataQuality.safetyState === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
+      Безопасность: {SAFETY_STATE_LABELS[dataQuality.safetyState]}
+    </li>
+    <li className={evaluation.portfolioRiskDecision === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
+      {RISK_DECISION_LABELS[evaluation.portfolioRiskDecision]}
+    </li>
+  </>;
+  const legacy = evaluation.isLegacy && (
+    <ul className="data-state" aria-label="Признаки записи оценки">
+      <li className="data-state-warning">Оценка сохранена в устаревшем формате</li>
+    </ul>
+  );
+  const quality = (
+    <>
+      <h4 className="evaluation-heading">Качество входных данных</h4>
+      <ul className="data-state" aria-label="Качество входных данных исторической оценки">
+        {overall}
+        {preview ? <>{decisions}{details}</> : <>{details}{decisions}</>}
+      </ul>
+    </>
+  );
 
   return (
     <div className="position-timeline-body">
+      {preview && quality}
       <dl className="value-rows">
         <div>
           <dt>Оценка выполнена</dt>
@@ -235,23 +267,8 @@ function EvaluationDetails({ evaluation }: { evaluation: PositionTimelineEvaluat
           <dd translate="no">{evaluation.ruleVersion}</dd>
         </div>
       </dl>
-      {evaluation.isLegacy && (
-        <ul className="data-state" aria-label="Признаки записи оценки">
-          <li className="data-state-warning">Оценка сохранена в устаревшем формате</li>
-        </ul>
-      )}
-      <h4 className="evaluation-heading">Качество входных данных</h4>
-      <ul className="data-state" aria-label="Качество входных данных исторической оценки">
-        <li className={qualityClass(dataQuality.overall)}>Итог: {DATA_QUALITY_LABELS[dataQuality.overall]}</li>
-        <li className={qualityClass(dataQuality.market)}>Рынок: {DATA_QUALITY_LABELS[dataQuality.market]}</li>
-        <li className={qualityClass(dataQuality.portfolio)}>Портфель: {DATA_QUALITY_LABELS[dataQuality.portfolio]}</li>
-        <li className={dataQuality.safetyState === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
-          Безопасность: {SAFETY_STATE_LABELS[dataQuality.safetyState]}
-        </li>
-        <li className={evaluation.portfolioRiskDecision === 'allowed' ? 'data-state-ok' : 'data-state-warning'}>
-          {RISK_DECISION_LABELS[evaluation.portfolioRiskDecision]}
-        </li>
-      </ul>
+      {legacy}
+      {!preview && quality}
       <h4 className="evaluation-heading">Причины и ограничения</h4>
       <Reasons codes={evaluation.reasonCodes} label="Причины исторической оценки" />
     </div>
@@ -265,9 +282,25 @@ function RecommendationDetails({
   recommendation: PositionTimelineRecommendation;
   assessmentEvaluatedAt?: string | null;
 }) {
+  const preview = assessmentEvaluatedAt !== undefined;
+  const reasons = <>
+    <h4 className="evaluation-heading">Причины</h4>
+    <Reasons codes={recommendation.reasonCodes} label="Причины исторической рекомендации" />
+  </>;
   return (
     <div className="position-timeline-body">
+      {preview && reasons}
       <dl className="value-rows">
+        {preview && (
+          <div>
+            <dt>Связанная оценка</dt>
+            <dd>
+              {assessmentEvaluatedAt === null
+                ? 'Время связанной оценки недоступно'
+                : <time dateTime={assessmentEvaluatedAt}>{formatTimestamp(assessmentEvaluatedAt)}</time>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Сформирована</dt>
           <dd>
@@ -300,16 +333,6 @@ function RecommendationDetails({
           <dt>Увеличение позиции</dt>
           <dd>{ADD_DECISION_LABELS[recommendation.addDecision]}</dd>
         </div>
-        {assessmentEvaluatedAt !== undefined && (
-          <div>
-            <dt>Связанная оценка</dt>
-            <dd>
-              {assessmentEvaluatedAt === null
-                ? 'Время связанной оценки недоступно'
-                : <time dateTime={assessmentEvaluatedAt}>{formatTimestamp(assessmentEvaluatedAt)}</time>}
-            </dd>
-          </div>
-        )}
         <div>
           <dt>Оценка-основание</dt>
           <dd className="position-timeline-identifier" translate="no">
@@ -322,8 +345,7 @@ function RecommendationDetails({
           <li className="data-state-warning">Рекомендация сохранена в устаревшем формате</li>
         </ul>
       )}
-      <h4 className="evaluation-heading">Причины</h4>
-      <Reasons codes={recommendation.reasonCodes} label="Причины исторической рекомендации" />
+      {!preview && reasons}
     </div>
   );
 }

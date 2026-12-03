@@ -68,12 +68,37 @@ describe('сводка оценки открытой позиции', () => {
 
 it('различает валюту котировки цены и актив расчёта инверсной позиции', () => {
   render(<OpenPositionSummary exchange="Bybit" position={positionFixture({
-    marketCategory: 'inverse', settlementAsset: 'BTC', averageEntryPrice: 123, positionValue: 0.5, markPrice: null,
+    symbol: 'BTCUSD', marketCategory: 'inverse', settlementAsset: 'BTC', averageEntryPrice: 123, positionValue: 0.5, markPrice: null,
   })} />);
-  expect(screen.getByText('123 USD')).toBeVisible();
-  expect(screen.getByText('0,5 BTC')).toBeVisible();
-  expect(screen.getByText('Mark · сохранённая').nextElementSibling).toHaveTextContent('—');
-  expect(within(screen.getByRole('region', { name: 'Уровни позиции' })).getByText('USD')).toBeVisible();
+  const prices = within(screen.getByRole('region', { name: /^Цена$/ }));
+  expect(prices.getByText('Средняя цена входа').nextElementSibling).toHaveTextContent('123 USD');
+  expect(prices.getByText('Mark').nextElementSibling).toHaveTextContent(/^—$/);
+  expect(prices.queryByText('Стоимость позиции')).not.toBeInTheDocument();
+  const parameters = within(screen.getByRole('region', { name: 'Параметры позиции' }));
+  expect(parameters.getByText('Стоимость позиции').nextElementSibling).toHaveTextContent('0,5 BTC');
+  expect(parameters.getByText('Размер').nextElementSibling).toHaveTextContent('контр.');
+  expect(within(screen.getByRole('region', { name: 'Уровни позиции' })).getAllByText('USD')).toHaveLength(3);
+});
+
+it('отображает Mark со своим источником, единицы уровней и все параметры без раскрытия', () => {
+  render(<OpenPositionSummary exchange="Bybit" position={positionFixture({
+    symbol: 'XRPUSDT', averageEntryPrice: 0.6, markPrice: 0.62, stopLoss: 0.5, takeProfit: 0.7, liquidationPrice: null, breakEvenPrice: 0.651,
+  })} />);
+  const prices = within(screen.getByRole('region', { name: /^Цена$/ }));
+  expect(prices.getByText('Средняя цена входа').nextElementSibling).toHaveTextContent('0,6 USDT');
+  expect(prices.getByText('Mark').nextElementSibling).toHaveTextContent('0,62 USDT');
+  expect(prices.getByText('Сохранённая цена позиции')).toBeVisible();
+  const levels = within(screen.getByRole('region', { name: 'Уровни позиции' }));
+  expect(levels.getByRole('heading')).toHaveTextContent(/^Уровни позиции$/);
+  expect(levels.getByText('Stop Loss').nextElementSibling).toHaveTextContent('0,5 USDT');
+  expect(levels.getByText('Take Profit').nextElementSibling).toHaveTextContent('0,7 USDT');
+  expect(levels.getByText('Ликвидация').nextElementSibling).toHaveTextContent(/^—$/);
+  const parameters = within(screen.getByRole('region', { name: 'Параметры позиции' }));
+  for (const term of ['Стоимость позиции', 'Размер', 'Плечо', 'Безубыток']) {
+    expect(parameters.getByText(term).nextElementSibling).toBeVisible();
+  }
+  expect(parameters.getByText('Размер').nextElementSibling).toHaveTextContent('XRP');
+  expect(parameters.getByText('Безубыток').nextElementSibling).toHaveTextContent('0,651 USDT');
 });
 
 it('оставляет полную отметку времени доступной при компактном отображении', () => {

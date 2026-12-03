@@ -3,12 +3,22 @@
   padding: 0;
   border: 0;
   background: transparent;
+  container: position-history / inline-size;
 }
 
 .position-timeline-preview .position-timeline-filters {
   gap: 0 var(--space-4);
   margin-block-end: var(--space-3);
   padding-block: 0 var(--space-2);
+}
+.position-timeline-preview .position-timeline-filter {
+  min-height: 2rem;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-small);
+}
+.position-timeline-preview .position-timeline-filter:has(:checked) {
+  background: var(--color-selected);
 }
 
 .position-timeline-day-groups,
@@ -42,7 +52,7 @@
 
 .position-timeline-item-trigger {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr) .75rem;
+  grid-template-columns: max-content minmax(0, 1fr) 1.25rem;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -74,7 +84,7 @@
 
 .position-timeline-item-trigger .position-timeline-time {
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .position-timeline-item-copy {
@@ -84,9 +94,12 @@
 
 .position-timeline-item-chevron {
   justify-self: center;
+  width: 1.25rem;
+  height: 1.25rem;
   color: var(--color-text-muted);
   font-size: 1.0625rem;
-  line-height: 1;
+  line-height: 1.25rem;
+  text-align: center;
 }
 
 .position-timeline-item-trigger[aria-expanded='true'] .position-timeline-item-chevron {
@@ -100,13 +113,12 @@
   background: var(--color-surface-raised);
 }
 
-@media (max-width: 480px) {
+@container position-history (width < 30rem) {
   .position-timeline-item-panel { margin-inline-start: 0; }
 }
 
 .position-timeline-changes {
   width: 100%;
-  table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
 }
@@ -127,3 +139,5 @@
 .position-timeline-changes td {
   font-variant-numeric: tabular-nums;
 }
+
+.position-timeline-changes thead th { white-space: nowrap; }

@@ -183,7 +183,7 @@ test.describe('Отмена масштаба графика', () => {
     expect(before.price.to).toBeLessThan(1);
     expect(before.price.from).toBeGreaterThan(.90);
     expect(before.price.to - before.price.from).toBeLessThan(.06);
-    const legend = await page.getByRole('list', { name: 'Ценовые уровни' }).innerText();
+    const legend = await page.getByRole('group', { name: 'Ценовые уровни' }).innerText();
     const bounds = (await chart.boundingBox())!;
     const plot = { x: bounds.width / 2, y: 100 };
     const axis = { x: bounds.width - 8, y: 100 };
@@ -199,7 +199,7 @@ test.describe('Отмена масштаба графика', () => {
     await back.press('Escape');
     await chart.dblclick({ position: axis });
     await expect.poll(async () => (await appliedChart(page)).price.to).toBeLessThan(1);
-    expect(await page.getByRole('list', { name: 'Ценовые уровни' }).innerText()).toBe(legend);
+    expect(await page.getByRole('group', { name: 'Ценовые уровни' }).innerText()).toBe(legend);
 
     const current = await appliedChart(page);
     const handled = await chart.evaluate((element, point) => {

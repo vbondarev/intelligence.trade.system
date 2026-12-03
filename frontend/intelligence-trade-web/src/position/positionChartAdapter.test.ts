@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { candleFixture, marketFixture, positionFixture } from '../test/positionFixtures';
-import { toChartCandles, toPriceLevels } from './positionChartAdapter';
+import { toChartCandles, toOpenPositionChartData, toPriceLevels } from './positionChartAdapter';
 
 describe('toChartCandles', () => {
   it('converts OHLC to UTC seconds keeping values unchanged', () => {
@@ -101,27 +101,36 @@ describe('toPriceLevels', () => {
     expect(toPriceLevels(positionFixture(), null, '1h').map((level) => level.kind)).not.toContain('support');
   });
 
-  it.each(['15m', '1h', '4h', '1d'] as const)('открытая карточка показывает уровни сделки и цену снимка на интервале %s', (interval) => {
+  it.each([
+    ['15m', 'm15'], ['1h', 'h1'], ['4h', 'h4'], ['1d', 'd1'],
+  ] as const)('открытая карточка показывает уровни сделки и рынка на интервале %s', (interval, timeframe) => {
     const position = positionFixture({ markPrice: 61200 });
-    const market = marketFixture();
+    const market = marketFixture({ [timeframe]: { ...marketFixture()[timeframe], support1: 59500, resistance1: 63000 } });
 
     expect(toPriceLevels(position, market, interval, 'open-preview')
       .map(({ kind, title, price }) => [kind, title, price])).toEqual([
       ['entry', 'Цена входа', 60000],
+      ['breakEven', 'Безубыток', 60100],
       ['stopLoss', 'Stop Loss', 58000],
       ['takeProfit', 'Take Profit', 65000],
       ['liquidation', 'Ликвидация', 50000],
       ['lastPrice', 'Последняя цена', 61000],
+      ['support', 'Поддержка', 59500],
+      ['resistance', 'Сопротивление', 63000],
     ]);
+    expect(toPriceLevels(position, market, interval, 'open-preview').slice(-2).every(({ dashed }) => dashed)).toBe(true);
   });
 
   it('не заменяет недоступную последнюю цену сохранённой Mark и не создаёт фиктивные уровни', () => {
-    const position = positionFixture({ averageEntryPrice: null, takeProfit: 0, stopLoss: -1, liquidationPrice: null });
-    const market = marketFixture({ price: { ...marketFixture().price, lastPrice: Number.NaN } });
+    const position = positionFixture({ averageEntryPrice: null, breakEvenPrice: null, takeProfit: 0, stopLoss: -1, liquidationPrice: null });
+    const market = marketFixture({
+      price: { ...marketFixture().price, lastPrice: Number.NaN },
+      h1: { ...marketFixture().h1, support1: 0, resistance1: null },
+    });
 
     expect(toPriceLevels(position, market, '1h', 'open-preview')).toEqual([]);
     expect(toPriceLevels(position, null, '1h', 'open-preview')).toEqual([]);
-    expect(toPriceLevels(null, marketFixture(), '1h', 'open-preview').map(({ kind }) => kind)).toEqual(['lastPrice']);
+    expect(toPriceLevels(null, marketFixture(), '1h', 'open-preview').map(({ kind }) => kind)).toEqual(['lastPrice', 'support', 'resistance']);
   });
 
   it('uses distinct colors for every level kind', () => {
@@ -129,4 +138,18 @@ describe('toPriceLevels', () => {
 
     expect(new Set(levels.map((level) => level.color)).size).toBe(levels.length);
   });
+});
+
+it('синхронно сортирует свечи и объём, берёт последнюю валидную запись дубля и сохраняет ноль', () => {
+  const at = (hour: number) => `2026-10-12T0${hour}:00:00Z`;
+  const first = { ...candleFixture(at(6)), volume: 0 };
+  const dupe = { ...candleFixture(at(7)), volume: 100 };
+  const up = { ...dupe, volume: 200, open: dupe.close - 1 };
+  const down = { ...candleFixture(at(8)), volume: 300, open: dupe.close + 1 };
+  const invalid = { ...candleFixture(at(9)), volume: -1 };
+  const data = toOpenPositionChartData([invalid, dupe, first, down, up, { ...up, high: NaN, volume: 500 }]);
+  expect(data.candles.map(({ time }) => time)).toEqual(data.volumes.map(({ time }) => time));
+  expect(data.volumes.map((bar) => 'value' in bar ? bar.value : null)).toEqual([0, 200, 300, null]);
+  expect(data.volumes[1]).toMatchObject({ color: '#72d9a899' });
+  expect(data.volumes[2]).toMatchObject({ color: '#ff98a799' });
 });
