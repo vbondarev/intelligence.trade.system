@@ -87,7 +87,7 @@ it('отображает Mark со своим источником, единиц
   const prices = within(screen.getByRole('region', { name: /^Цена$/ }));
   expect(prices.getByText('Средняя цена входа').nextElementSibling).toHaveTextContent('0,6 USDT');
   expect(prices.getByText('Mark').nextElementSibling).toHaveTextContent('0,62 USDT');
-  expect(prices.getByText('Сохранённая цена позиции')).toBeVisible();
+  expect(prices.getByText('Из снимка позиции', { exact: true })).toBeVisible();
   const levels = within(screen.getByRole('region', { name: 'Уровни позиции' }));
   expect(levels.getByRole('heading')).toHaveTextContent(/^Уровни позиции$/);
   expect(levels.getByText('Stop Loss').nextElementSibling).toHaveTextContent('0,5 USDT');

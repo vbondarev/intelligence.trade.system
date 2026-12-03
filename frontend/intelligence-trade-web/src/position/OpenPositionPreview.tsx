@@ -149,7 +149,7 @@ export function OpenPositionSummary({ position, exchange }: { position: Position
           <div>
             <dt>Mark</dt>
             <dd><OpenPositionAmount value={formatPrice(position.markPrice)} unit={price} /></dd>
-            <dd className="open-position-unit">Сохранённая цена позиции</dd>
+            <dd className="open-position-unit">Из снимка позиции</dd>
           </div>
         </dl>
       </section>

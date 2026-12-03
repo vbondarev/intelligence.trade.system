@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { formatNumber, MISSING_VALUE } from '../portfolio/portfolioFormatting';
 import { OpenPositionAmount } from './OpenPositionAmount';
 import { MARKET_REGIME_LABELS, formatPercent, formatPrice, formatScore, formatSignedPercent } from './positionFormatting';
@@ -30,6 +31,7 @@ function SplitBar({ left, right }: { left: number; right: number }) {
 }
 
 export function OpenPositionDerivatives({ market, units }: { market: PositionMarket; units?: OpenPositionMarketUnits }) {
+  const orderFlowHeading = useId();
   const { derivatives, orderBook, tradeFlow, price, sentiment } = market;
   const { longRatio, shortRatio } = derivatives;
   const knownRatios = validFraction(longRatio) && validFraction(shortRatio) && (longRatio !== 0 || shortRatio !== 0);
@@ -67,12 +69,14 @@ export function OpenPositionDerivatives({ market, units }: { market: PositionMar
             ) : <p className="muted">Нет данных</p>}
           </div>
         </section>
-        <section>
-          <h4>Стакан</h4>
-          <dl className="value-rows">
+        <section aria-labelledby={orderFlowHeading}>
+          <h4 id={orderFlowHeading}>Стакан и сделки</h4>
+          <dl className="open-position-best-quotes" aria-label="Лучшие котировки и спред">
             <div><dt>Best Bid</dt><dd><OpenPositionAmount value={formatPrice(orderBook.bestBidPrice)} unit={units?.price} /></dd></div>
             <div><dt>Best Ask</dt><dd><OpenPositionAmount value={formatPrice(orderBook.bestAskPrice)} unit={units?.price} /></dd></div>
             <div><dt>Спред</dt><dd>{formatPercent(price.spreadPct)}</dd></div>
+          </dl>
+          <dl className="value-rows">
             <div><dt>Режим рынка</dt><dd>{MARKET_REGIME_LABELS[sentiment.marketRegime]}</dd></div>
           </dl>
           <h5>Дисбаланс стакана</h5>
@@ -93,21 +97,21 @@ export function OpenPositionDerivatives({ market, units }: { market: PositionMar
               );
             })}
           </dl>
+          <div className="open-position-trade-flow">
+            <h5>Поток сделок</h5>
+            <dl className="open-position-flow-sides">
+              <div><dt>Taker Buy</dt><dd><OpenPositionAmount value={formatNumber(buy)} unit={units?.size} /></dd>{buyRatio !== null && <dd>{formatPercent(buyRatio * 100)}</dd>}</div>
+              <div><dt>Taker Sell</dt><dd><OpenPositionAmount value={formatNumber(sell)} unit={units?.size} /></dd>{sellRatio !== null && <dd>{formatPercent(sellRatio * 100)}</dd>}</div>
+            </dl>
+            {buyRatio !== null && sellRatio !== null && <SplitBar left={buyRatio} right={sellRatio} />}
+            <dl className="value-rows">
+              <div><dt>Сделки</dt><dd>{formatNumber(Number.isFinite(tradeFlow.totalTrades) ? tradeFlow.totalTrades : null)}</dd></div>
+              <div><dt>Дельта потока</dt><dd>{formatSignedPercent(tradeFlow.deltaPct)}</dd></div>
+              <div><dt>Окно наблюдения</dt><dd><ObservationWindow start={tradeFlow.windowStart} end={tradeFlow.windowEnd} /></dd></div>
+            </dl>
+          </div>
         </section>
       </div>
-      <section className="open-position-trade-flow">
-        <h4>Поток сделок</h4>
-        <dl className="open-position-flow-sides">
-          <div><dt>Taker Buy</dt><dd><OpenPositionAmount value={formatNumber(buy)} unit={units?.size} /></dd>{buyRatio !== null && <dd>{formatPercent(buyRatio * 100)}</dd>}</div>
-          <div><dt>Taker Sell</dt><dd><OpenPositionAmount value={formatNumber(sell)} unit={units?.size} /></dd>{sellRatio !== null && <dd>{formatPercent(sellRatio * 100)}</dd>}</div>
-        </dl>
-        {buyRatio !== null && sellRatio !== null && <SplitBar left={buyRatio} right={sellRatio} />}
-        <dl className="value-rows">
-          <div><dt>Сделки</dt><dd>{formatNumber(Number.isFinite(tradeFlow.totalTrades) ? tradeFlow.totalTrades : null)}</dd></div>
-          <div><dt>Дельта потока</dt><dd>{formatSignedPercent(tradeFlow.deltaPct)}</dd></div>
-          <div><dt>Окно наблюдения</dt><dd><ObservationWindow start={tradeFlow.windowStart} end={tradeFlow.windowEnd} /></dd></div>
-        </dl>
-      </section>
     </div>
   );
 }

@@ -63,10 +63,23 @@ describe('positionTimelineFormatting', () => {
     expect(normalize(timelineItemSummary(REDUCED_POSITION_CHANGE))).toBe('Размер позиции уменьшился: 0,3 → 0,1');
   });
 
+  it.each([
+    ['increased', 2, { stopLoss: 59_000, takeProfit: 67_000 }, '. Изменены уровни: Take Profit и Stop Loss'],
+    ['reduced', 0.5, { takeProfit: null }, '. Изменены уровни: Take Profit'],
+    ['increased', 2, { markPrice: 62_000, stopLoss: 58_000, takeProfit: 65_000 }, ''],
+  ] as const)('добавляет к %s только фактически изменённые уровни во встроенной истории', (kind, size, levels, suffix) => {
+    const before = timelineSnapshotFixture({ size: 1, stopLoss: 58_000, takeProfit: 65_000 });
+    const mixedChange = positionChangeItem('2026-10-12T07:00:00Z', { kind, before, after: { ...before, size, ...levels } });
+    const summary = kind === 'increased' ? 'Размер позиции увеличился: 1 → 2' : 'Размер позиции уменьшился: 1 → 0,5';
+    expect(timelineItemSummary(mixedChange, 'open-preview')).toBe(summary + suffix);
+    expect(timelineItemSummary(mixedChange)).toBe(summary);
+  });
+
   it('does not reconstruct the previous size when before is null', () => {
     const increasedWithoutBefore = positionChangeItem('2026-10-12T07:00:00Z', { kind: 'increased', before: null });
 
     expect(timelineItemSummary(increasedWithoutBefore)).toBe('Размер позиции увеличился');
+    expect(timelineItemSummary(increasedWithoutBefore, 'open-preview')).toBe('Размер позиции увеличился');
     expect(timelineItemSummary(NEW_POSITION_CHANGE)).toBe('Позиция обнаружена');
     expect(timelineItemSummary(CLOSED_POSITION_CHANGE)).toBe('Позиция закрыта');
   });

@@ -29,6 +29,7 @@ export const TIMELINE_FILTER_LABELS: Record<PositionTimelineItemType, string> = 
 
 const DAY_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 const TIME_FORMAT = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const FIELD_NAMES = new Intl.ListFormat('ru-RU');
 
 interface TimelineDay {
   key: string;
@@ -152,12 +153,17 @@ export function timelineItemSummary(item: PositionTimelineItem, presentation?: '
 function positionChangeSummary(change: PositionTimelinePositionChange, presentation?: 'open-preview'): string {
   const label = CHANGE_KIND_LABELS[change.kind];
   if ((change.kind === 'increased' || change.kind === 'reduced') && change.before !== null) {
-    return `${label}: ${formatNumber(change.before.size)} → ${formatNumber(change.after.size)}`;
+    const size = `${label}: ${formatNumber(change.before.size)} → ${formatNumber(change.after.size)}`;
+    if (presentation !== 'open-preview') return size;
+    const levels = changedSnapshotFields(change.before, change.after)
+      .filter(([field]) => field === 'stopLoss' || field === 'takeProfit')
+      .map(([, name]) => name);
+    return levels.length > 0 ? `${size}. Изменены уровни: ${FIELD_NAMES.format(levels)}` : size;
   }
   if (presentation === 'open-preview' && change.kind === 'updated' && change.before !== null) {
     const fields = changedSnapshotFields(change.before, change.after).map(([, name]) => name);
     if (fields.length > 0) {
-      const names = new Intl.ListFormat('ru-RU').format(fields);
+      const names = FIELD_NAMES.format(fields);
       return `${label}: ${names}`;
     }
   }

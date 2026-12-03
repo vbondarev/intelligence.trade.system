@@ -272,6 +272,15 @@ describe('детали встроенного рынка', () => {
       orderBook: { ...base.orderBook, bestBidPrice: 11, bestAskPrice: 13, imbalanceTop5: -.04, imbalanceTop10: 0, imbalanceTop20: .12 },
       tradeFlow: { ...base.tradeFlow, buyVolume: 51_800, sellVolume: 48_200, deltaPct: -3.6, totalTrades: 41, windowStart, windowEnd },
     }, 'Деривативы и стакан');
+    const orderFlow = within(screen.getByRole('region', { name: 'Стакан и сделки' }));
+    const quotes = orderFlow.getByLabelText('Лучшие котировки и спред');
+    expect([...quotes.querySelectorAll('dt')].map(({ textContent }) => textContent)).toEqual(['Best Bid', 'Best Ask', 'Спред']);
+    expect(within(quotes).queryByText('Режим рынка')).not.toBeInTheDocument();
+    expect(quotes.nextElementSibling).toContainElement(orderFlow.getByText('Режим рынка'));
+    expect(orderFlow.getByRole('heading', { name: 'Дисбаланс стакана' })).toBeVisible();
+    expect(orderFlow.getByRole('heading', { name: 'Поток сделок' })).toBeVisible();
+    expect(orderFlow.getByText('Taker Buy')).toBeVisible();
+    expect(orderFlow.getByText('Taker Sell')).toBeVisible();
     expect(valueOf('Open Interest')).toBe('52 000');
     expect(valueOf('Open Interest, стоимость')).toBe('3 172 000 000');
     expect(valueOf('Изменение OI 1h')).toBe('+0,40 %');

@@ -239,6 +239,9 @@ test('группы сводки и рынка меняют компоновку 
   await card.getByText('Тренды и индикаторы', { exact: true }).click();
   await card.getByText('Деривативы и стакан', { exact: true }).click();
   const derivatives = card.locator('.open-position-derivatives');
+  const orderFlow = derivatives.getByRole('region', { name: 'Стакан и сделки' });
+  await expect(orderFlow.getByRole('heading', { name: 'Поток сделок' })).toBeVisible();
+  await expect(orderFlow.getByRole('heading', { name: 'Дисбаланс стакана' })).toBeVisible();
   const actual = await trends.evaluate((element) => ({ width: element.getBoundingClientRect().width, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) }));
   const expected = actual.width < actual.rem * 27 ? 1 : actual.width < actual.rem * 52 ? 2 : 4;
   await expect.poll(() => trends.locator('.timeframe-grid').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(expected);
@@ -248,6 +251,19 @@ test('группы сводки и рынка меняют компоновку 
     await groupColumns(legend, legend.locator('.open-position-chart-legend-groups'), width, width === 320 ? 1 : 2);
     await groupColumns(trends, trends.locator('.timeframe-grid'), width, width === 320 ? 1 : width === 736 ? 2 : 4);
     await groupColumns(derivatives, derivatives.locator('.open-position-derivatives-grid'), width, width === 320 ? 1 : 2);
+    await derivatives.evaluate((element, innerWidth) => { (element as HTMLElement).style.width = `${innerWidth}px`; }, width);
+    const orderFlowLayout = await orderFlow.evaluate((element) => {
+      const quotes = element.querySelector('.open-position-best-quotes')!;
+      const rects = [...quotes.children].map((quote) => quote.getBoundingClientRect());
+      return {
+        row: rects.every((quote, index) => quote.top === rects[0]!.top && (index === 0 || quote.left >= rects[index - 1]!.right)),
+        modeBelow: quotes.nextElementSibling!.getBoundingClientRect().top >= quotes.getBoundingClientRect().bottom,
+        overflow: element.scrollWidth - element.clientWidth,
+      };
+    });
+    expect(orderFlowLayout).toMatchObject({ row: true, modeBelow: true });
+    expect(orderFlowLayout.overflow).toBeLessThanOrEqual(1);
+    await derivatives.evaluate((element) => { (element as HTMLElement).style.removeProperty('width'); });
     await facts.evaluate((element, innerWidth) => { (element as HTMLElement).style.width = `${innerWidth}px`; }, width);
     const boxes = await facts.locator('dl > div').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
     const [priceBox, changeBox, volumeBox, fundingBox] = boxes;

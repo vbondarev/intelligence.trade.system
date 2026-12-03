@@ -262,14 +262,27 @@
 .open-position-derivatives { container: market-derivatives / inline-size; }
 .open-position-derivatives .value-rows { margin-block: var(--space-2); }
 .open-position-derivatives .value-rows > div { gap: var(--space-2); overflow-wrap: anywhere; }
-.open-position-trade-flow { margin-block: var(--space-3); }
+.open-position-best-quotes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.open-position-best-quotes dt { color: var(--color-text-muted); font-size: var(--font-size-small); }
+.open-position-best-quotes dd { margin: 0; font-weight: 650; }
+.open-position-trade-flow {
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--open-position-line, var(--color-control-border));
+}
 .open-position-ratio-labels, .open-position-flow-sides {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
 }
-.open-position-flow-sides { margin: 0; }
+.open-position-flow-sides { margin: 0; overflow-wrap: anywhere; }
 .open-position-flow-sides dd { margin: 0; }
 .open-position-flow-sides > :last-child { text-align: end; }
 .open-position-split-bar {
