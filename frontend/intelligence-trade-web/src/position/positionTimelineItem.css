@@ -30,6 +30,7 @@
 
 .position-timeline-day-groups {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   margin-block-end: var(--space-3);
 }
@@ -113,10 +114,6 @@
   background: var(--color-surface-raised);
 }
 
-@container position-history (width < 30rem) {
-  .position-timeline-item-panel { margin-inline-start: 0; }
-}
-
 .position-timeline-changes {
   width: 100%;
   border-collapse: collapse;
@@ -141,3 +138,12 @@
 }
 
 .position-timeline-changes thead th { white-space: nowrap; }
+
+@container position-history (width < 30rem) {
+  .position-timeline-item-panel {
+    margin-inline-start: 0;
+    padding-inline: 0;
+  }
+
+  .position-timeline-changes :is(th, td) { padding-inline: .125rem; }
+}
