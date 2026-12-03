@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <PackageReference Include="Bybit.Net" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>

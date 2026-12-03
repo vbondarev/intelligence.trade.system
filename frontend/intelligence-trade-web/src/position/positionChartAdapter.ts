@@ -35,7 +35,7 @@ const OPEN_PREVIEW_TITLES: Partial<Record<PriceLevelKind, string>> = {
   resistance: 'Сопротивление',
 };
 
-export function isMarketPriceLevel({ kind }: PriceLevel): boolean {
+export function isMarketPriceLevel({ kind }: Pick<PriceLevel, 'kind'>): boolean {
   return kind === 'support' || kind === 'resistance' || kind === 'lastPrice';
 }
 

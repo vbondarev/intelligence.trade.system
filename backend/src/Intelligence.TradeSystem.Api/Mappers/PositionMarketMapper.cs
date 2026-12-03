@@ -33,7 +33,10 @@ internal static class PositionMarketMapper
             ToTimeframeResponse(snapshot.H4),
             ToTimeframeResponse(snapshot.D1),
             ToSentimentResponse(snapshot.Sentiment),
-            [.. snapshot.Tags]);
+            [.. snapshot.Tags],
+            context.InstrumentPricePrecision.Decimals,
+            context.InstrumentPricePrecision.IsPending ? true : null,
+            DecimalPriceText.Format(snapshot.Price.LastPrice));
     }
 
     public static PositionCandlesResponse ToResponse(PositionCandles candles)

@@ -5,7 +5,8 @@ namespace Intelligence.TradeSystem.Application.Market.Positions;
 
 public sealed record PositionMarketContext(
     PositionMarketIdentity Identity,
-    MarketSnapshot Snapshot);
+    MarketSnapshot Snapshot,
+    InstrumentPricePrecision InstrumentPricePrecision);
 
 public sealed record PositionCandles(
     PositionMarketIdentity Identity,

@@ -2,6 +2,7 @@ using Bybit.Net.Interfaces.Clients;
 using Intelligence.TradeSystem.Application.Accounts.Access;
 using Intelligence.TradeSystem.Application.Portfolio;
 using Intelligence.TradeSystem.Application.Market;
+using Intelligence.TradeSystem.Application.Market.Positions;
 using Intelligence.TradeSystem.Application.Realtime;
 using Intelligence.TradeSystem.Exchanges.Bybit.ClientFactory;
 using Intelligence.TradeSystem.Exchanges.Bybit.PrivateAccounts;
@@ -21,6 +22,11 @@ public static class StartupExtensions
         services.AddSingleton<IExchangeAccountAccessVerifier, BybitExchangeAccountAccessVerifier>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<BybitInstrumentSettlementResolver>();
+        services.AddSingleton<BybitInstrumentPricePrecisionReader>();
+        services.AddSingleton<IInstrumentPricePrecisionReader>(
+            serviceProvider => serviceProvider.GetRequiredService<BybitInstrumentPricePrecisionReader>());
+        services.AddHostedService(
+            serviceProvider => serviceProvider.GetRequiredService<BybitInstrumentPricePrecisionReader>());
         services.AddSingleton<IExchangeRealtimeProviderFactory, BybitRealtimeProviderFactory>();
         services.AddSingleton<BybitPublicMarkPriceProvider>();
         services.AddSingleton<IMarketMarkPriceSubscriptionProvider>(

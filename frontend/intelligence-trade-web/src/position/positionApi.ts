@@ -38,6 +38,7 @@ import type {
   PositionChangeKind,
   PositionDetails,
   PositionEvaluation,
+  PositionLegendPrices,
   PositionMarket,
   PositionNotEvaluableReason,
   PositionRecommendation,
@@ -150,12 +151,23 @@ export class PositionApiError extends HttpFailure {
 
 export async function getPosition(positionId: string, signal?: AbortSignal): Promise<PositionDetails> {
   const response = await get(positionUrl(positionId), signal);
-  return readBody(response, isPositionDetails, signal);
+  const position = await readBody(response, isPositionDetails, signal);
+  if (Object.hasOwn(position, 'legendPrices')) position.legendPrices = normalizeLegendPrices(position.legendPrices);
+  return position;
 }
 
 export async function getPositionMarket(positionId: string, signal?: AbortSignal): Promise<PositionMarket> {
   const response = await get(`${positionUrl(positionId)}/market`, signal);
-  return readBody(response, isPositionMarket, signal);
+  const market = await readBody(response, isPositionMarket, signal);
+  if (market.instrumentPriceDecimals !== undefined && (
+    !isNumber(market.instrumentPriceDecimals) || !Number.isInteger(market.instrumentPriceDecimals)
+    || market.instrumentPriceDecimals < 0 || market.instrumentPriceDecimals > 28
+  )) delete market.instrumentPriceDecimals;
+  if (market.instrumentPricePrecisionPending !== true || market.instrumentPriceDecimals !== undefined) {
+    delete market.instrumentPricePrecisionPending;
+  }
+  if (!isPositiveDecimalText(market.lastPriceText)) delete market.lastPriceText;
+  return market;
 }
 
 export async function getPositionCandles(
@@ -304,6 +316,26 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isPositiveDecimalText(value: unknown): value is string {
+  // Decimal API ограничен 29 значащими цифрами, включая цены с ведущими дробными нулями.
+  return typeof value === 'string' && value.length <= 32
+    && value.trim() === value && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
+}
+
+function normalizeLegendPrices(value: unknown): PositionLegendPrices | undefined {
+  if (!isObject(value)) return undefined;
+  const prices: PositionLegendPrices = {};
+  for (const key of ['entry', 'breakEven', 'stopLoss', 'takeProfit', 'liquidation'] as const) {
+    const price = value[key];
+    if (isPositiveDecimalText(price)) prices[key] = price;
+  }
+  if (isOneOf(value.entrySource, ['positionAverage', 'usdcSessionAverage', 'usdcSessionAverageUnavailable'] as const)
+    && (value.entrySource !== 'usdcSessionAverage' || prices.entry !== undefined)) {
+    prices.entrySource = value.entrySource;
+  }
+  return Object.keys(prices).length > 0 ? prices : undefined;
 }
 
 function isNullableNumber(value: unknown): value is number | null {

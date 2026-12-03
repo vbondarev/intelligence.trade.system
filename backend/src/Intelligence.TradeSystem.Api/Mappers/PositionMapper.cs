@@ -2,6 +2,7 @@ using Intelligence.TradeSystem.Api.Contracts.V1.Common;
 using Intelligence.TradeSystem.Api.Contracts.V1.Positions;
 using Intelligence.TradeSystem.Application.Portfolio.Read;
 using Intelligence.TradeSystem.Api.Serialization;
+using Intelligence.TradeSystem.Domain;
 
 namespace Intelligence.TradeSystem.Api.Mappers;
 
@@ -63,6 +64,29 @@ internal static class PositionMapper
             item.SettlementAsset.Value)
         {
             MarketValuation = MarketValuationMapper.ToResponse(item.MarketValuation),
+            LegendPrices = item.TrackingState == PositionTrackingState.Closed
+                ? null
+                : ToLegendPrices(detail),
         };
+    }
+
+    private static PositionLegendPricesResponse ToLegendPrices(PositionReadDetail detail)
+    {
+        var item = detail.ListItem;
+        var isBybitUsdc = item.ExchangeId == ExchangeId.Bybit &&
+                          detail.MarketCategory == MarketCategory.Linear &&
+                          item.SettlementAsset.Value == "USDC";
+        var sessionPrice = isBybitUsdc ? DecimalPriceText.Format(detail.DisplayEntryPrice) : null;
+        var entrySource = isBybitUsdc
+            ? sessionPrice is null ? "usdcSessionAverageUnavailable" : "usdcSessionAverage"
+            : "positionAverage";
+
+        return new PositionLegendPricesResponse(
+            sessionPrice ?? DecimalPriceText.Format(item.AverageEntryPrice),
+            entrySource,
+            DecimalPriceText.Format(detail.BreakEvenPrice),
+            DecimalPriceText.Format(detail.StopLoss),
+            DecimalPriceText.Format(detail.TakeProfit),
+            DecimalPriceText.Format(item.LiquidationPrice));
     }
 }

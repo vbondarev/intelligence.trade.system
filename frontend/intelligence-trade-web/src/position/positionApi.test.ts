@@ -81,6 +81,41 @@ describe('positionApi reads', () => {
     ]);
   });
 
+  it('принимает опциональную точность и сохраняет точные строки цен', async () => {
+    const position = positionFixture({
+      legendPrices: { entry: '0.123456789012345678', entrySource: 'usdcSessionAverage', stopLoss: '0.111' },
+    });
+    const market = marketFixture({ instrumentPriceDecimals: 0, lastPriceText: '13003.1234567890123456' });
+    mockFetch({ [ITEM_URL]: () => jsonResponse(position), [`${ITEM_URL}/market`]: () => jsonResponse(market) });
+
+    await expect(getPosition(POSITION_ID)).resolves.toEqual(position);
+    await expect(getPositionMarket(POSITION_ID)).resolves.toEqual(market);
+  });
+
+  it('игнорирует неподдерживаемые поля отображения независимо от числовых цен', async () => {
+    const position = positionFixture();
+    const market = marketFixture();
+    mockFetch({
+      [ITEM_URL]: () => jsonResponse({
+        ...position,
+        legendPrices: {
+          entry: '0.000',
+          entrySource: 'usdcSessionAverage',
+          breakEven: '1e-3',
+          stopLoss: '15\n',
+          takeProfit: '7'.repeat(33),
+          liquidation: '1.223',
+        },
+      }),
+      [`${ITEM_URL}/market`]: () => jsonResponse({
+        ...market, instrumentPriceDecimals: 29, instrumentPricePrecisionPending: 'true', lastPriceText: -1,
+      }),
+    });
+
+    await expect(getPosition(POSITION_ID)).resolves.toEqual({ ...position, legendPrices: { liquidation: '1.223' } });
+    await expect(getPositionMarket(POSITION_ID)).resolves.toEqual(market);
+  });
+
   it('encodes the position id as a single path segment', () => {
     expect(candlesUrl('../auth/me', '1h')).toBe('/bff/me/positions/..%2Fauth%2Fme/candles?interval=1h&limit=200');
   });

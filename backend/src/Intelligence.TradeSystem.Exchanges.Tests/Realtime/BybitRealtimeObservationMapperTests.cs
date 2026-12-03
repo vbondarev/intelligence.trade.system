@@ -83,6 +83,24 @@ public sealed class BybitRealtimeObservationMapperTests
     }
 
     [Theory]
+    [InlineData("BTCPERP", "67000.012345", true)]
+    [InlineData("BTCPERP", "", false)]
+    [InlineData("BTCPERP", "0", false)]
+    [InlineData("BTCPERP", "-1", false)]
+    [InlineData("BTCUSDT", "67000.012345", false)]
+    public async Task MapPositions_Uses_Session_Price_Only_For_Positive_Confirmed_Usdc(
+        string symbol, string sessionAvgPrice, bool expectDisplayPrice)
+    {
+        var update = await CapturePositionsAsync(PositionMessage(
+            PositionItem(("symbol", symbol), ("entryPrice", "66500"), ("sessionAvgPrice", sessionAvgPrice))));
+
+        var position = MapSingle(update).Position;
+        position.Should().NotBeNull();
+        position!.AvgPrice.Should().Be(66500m);
+        position.DisplayEntryPrice.Should().Be(expectDisplayPrice ? 67000.012345m : null);
+    }
+
+    [Theory]
     [InlineData(1, "Sell")]
     [InlineData(2, "Buy")]
     public async Task MapPositions_Marks_Hedge_Side_Mismatch_As_Ambiguous(int positionIdx, string side)

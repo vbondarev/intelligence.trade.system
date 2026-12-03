@@ -284,6 +284,66 @@ public sealed class PositionEvaluationServiceTests
     }
 
     [Fact]
+    public async Task Display_entry_price_does_not_change_evaluation_input_or_result()
+    {
+        var original = CreateHarness();
+        var changedPosition = Position.Restore(
+            original.Position.Id,
+            original.Position.ExchangePositionKey,
+            original.Position.MarketCategory,
+            original.Position.SettlementAsset,
+            original.Position.Size,
+            original.Position.FirstDetectedAt,
+            original.Position.LastObservedAt,
+            original.Position.TrackingState,
+            original.Position.ClosedAt,
+            original.Position.Changes,
+            original.Position.AverageEntryPrice,
+            original.Position.PositionValue,
+            original.Position.Leverage,
+            original.Position.MarkPrice,
+            original.Position.BreakEvenPrice,
+            original.Position.LiquidationPrice,
+            original.Position.UnrealizedPnl,
+            original.Position.TakeProfit,
+            original.Position.StopLoss,
+            original.Position.TrailingStop,
+            displayEntryPrice: 100.123456789m);
+        var variant = new TestHarness(
+            original.UserId,
+            original.Account,
+            changedPosition,
+            original.Portfolios.Value!,
+            original.Market.Snapshot,
+            original.PolicyDefinition,
+            original.Settings,
+            original.AsOf);
+
+        var before = await original.Service.EvaluateAsync(original.UserId, original.Position.Id);
+        var after = await variant.Service.EvaluateAsync(variant.UserId, changedPosition.Id);
+
+        Assert.Equal(PositionEvaluationOutcome.Succeeded, before.Outcome);
+        Assert.Equal(before.Outcome, after.Outcome);
+        Assert.Equal(original.Position.AverageEntryPrice, changedPosition.AverageEntryPrice);
+        Assert.Equal(original.Position.UnrealizedPnl, changedPosition.UnrealizedPnl);
+        Assert.Equal(100.123456789m, changedPosition.DisplayEntryPrice);
+        Assert.Equal(original.Market.Calls, variant.Market.Calls);
+        Assert.Same(original.Market.Snapshot, variant.Market.Snapshot);
+        Assert.Same(original.Portfolios.Value, variant.Portfolios.Value);
+        var baseline = before.Snapshot!;
+        var revised = after.Snapshot!;
+        Assert.Equal(baseline.Assessment.InputVersions, revised.Assessment.InputVersions);
+        Assert.Equal(baseline.Assessment.Result, revised.Assessment.Result);
+        Assert.Equal(baseline.Assessment.ReasonCodes, revised.Assessment.ReasonCodes);
+        Assert.Equal(baseline.Recommendation!.RecommendedAction, revised.Recommendation!.RecommendedAction);
+        Assert.Equal(baseline.Recommendation.AddDecision, revised.Recommendation.AddDecision);
+        Assert.Equal(baseline.Recommendation.Confidence, revised.Recommendation.Confidence);
+        Assert.Equal(baseline.Recommendation.ReasonCodes, revised.Recommendation.ReasonCodes);
+        Assert.Single(original.EvaluationOutbox.Events);
+        Assert.IsType<PositionEvaluationUpdatedEventV1>(Assert.Single(variant.EvaluationOutbox.Events));
+    }
+
+    [Fact]
     public async Task Evaluate_saves_assessment_before_running_recommendation_workflow()
     {
         var harness = CreateHarness();

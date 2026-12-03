@@ -61,6 +61,7 @@ public sealed class PositionMarketControllerTests : IClassFixture<ApiWebApplicat
         body.Tags.Should().Equal("trend", "momentum");
 
         var raw = await response.Content.ReadAsStringAsync();
+        raw.Should().NotContainAny("instrumentPriceDecimals", "instrumentPricePrecisionPending");
         raw.Should().NotContainAny(
             "indicatorDiagnostics",
             "portfolio",
@@ -68,6 +69,50 @@ public sealed class PositionMarketControllerTests : IClassFixture<ApiWebApplicat
             "recommendation",
             "userId",
             "credentials");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(0, false)]
+    [InlineData(6, false)]
+    public async Task Market_preserves_legacy_price_and_adds_exact_optional_display_fields(
+        int? scale, bool pending)
+    {
+        var userId = UserId.New();
+        var identity = CreateIdentity();
+        const decimal lastPrice = 1234567890.123456789123m;
+        var baseline = ApiSnapshotTestData.CreateSnapshot();
+        var snapshot = baseline with { Price = baseline.Price with { LastPrice = lastPrice } };
+        var snapshotService = new Mock<IMarketSnapshotService>(MockBehavior.Strict);
+        snapshotService
+            .Setup(service => service.BuildSnapshotAsync(
+                identity.ExchangeId, identity.Symbol, identity.MarketCategory, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(snapshot);
+        var precisionReader = new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict);
+        precisionReader
+            .Setup(reader => reader.Read(identity.ExchangeId, identity.MarketCategory, identity.Symbol))
+            .Returns(scale is { } decimals ? InstrumentPricePrecision.Available(decimals) : InstrumentPricePrecision.Pending);
+        var service = CreateService(CreateIdentityStore(userId, identity), snapshotService,
+            new Mock<IMarketDataProvider>(MockBehavior.Strict), precisionReader.Object);
+        using var client = CreateClient(userId, service);
+
+        using var response = await client.GetAsync($"/api/v1/positions/{identity.PositionId.Value}/market");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        root.GetProperty("price").GetProperty("lastPrice").GetDecimal().Should().Be(lastPrice);
+        root.GetProperty("lastPriceText").GetString().Should().Be("1234567890.123456789123");
+        root.TryGetProperty("instrumentPriceDecimals", out var wireScale).Should().Be(scale.HasValue);
+        root.TryGetProperty("instrumentPricePrecisionPending", out var wirePending).Should().Be(pending);
+        if (scale is { } expectedScale)
+        {
+            wireScale.GetInt32().Should().Be(expectedScale);
+        }
+        if (pending)
+        {
+            wirePending.GetBoolean().Should().BeTrue();
+        }
     }
 
     [Fact]
@@ -468,8 +513,10 @@ public sealed class PositionMarketControllerTests : IClassFixture<ApiWebApplicat
     private static PositionMarketService CreateService(
         Mock<IPositionMarketIdentityStore> identityStore,
         Mock<IMarketSnapshotService> snapshotService,
-        Mock<IMarketDataProvider> marketDataProvider) =>
-        new(identityStore.Object, snapshotService.Object, marketDataProvider.Object);
+        Mock<IMarketDataProvider> marketDataProvider,
+        IInstrumentPricePrecisionReader? precisionReader = null) =>
+        new(identityStore.Object, snapshotService.Object, marketDataProvider.Object,
+            precisionReader ?? Mock.Of<IInstrumentPricePrecisionReader>());
 
     private static Mock<IPositionMarketIdentityStore> CreateIdentityStore(
         UserId userId,

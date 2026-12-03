@@ -22,7 +22,8 @@ public sealed class PositionMarketServiceTests
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict).Object);
 
         var market = await service.GetMarketAsync(userId, positionId);
         var candles = await service.GetCandlesAsync(
@@ -46,6 +47,7 @@ public sealed class PositionMarketServiceTests
         var identityStore = new Mock<IPositionMarketIdentityStore>(MockBehavior.Strict);
         var snapshotService = new Mock<IMarketSnapshotService>(MockBehavior.Strict);
         var marketDataProvider = new Mock<IMarketDataProvider>(MockBehavior.Strict);
+        var precisionReader = new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict);
         identityStore
             .Setup(store => store.GetAsync(userId, identity.PositionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(identity);
@@ -56,17 +58,23 @@ public sealed class PositionMarketServiceTests
                 identity.MarketCategory,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(snapshot);
+        precisionReader
+            .Setup(reader => reader.Read(identity.ExchangeId, identity.MarketCategory, identity.Symbol))
+            .Returns(InstrumentPricePrecision.Pending);
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            precisionReader.Object);
 
         var result = await service.GetMarketAsync(userId, identity.PositionId);
 
         Assert.NotNull(result);
         Assert.Same(snapshot, result!.Snapshot);
         Assert.Equal(identity, result.Identity);
+        Assert.Equal(InstrumentPricePrecision.Pending, result.InstrumentPricePrecision);
         snapshotService.VerifyAll();
+        precisionReader.VerifyAll();
         marketDataProvider.VerifyNoOtherCalls();
     }
 
@@ -96,7 +104,8 @@ public sealed class PositionMarketServiceTests
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict).Object);
 
         var result = await service.GetCandlesAsync(
             userId,
@@ -134,7 +143,8 @@ public sealed class PositionMarketServiceTests
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict).Object);
 
         await Assert.ThrowsAsync<MarketDataUnavailableException>(
             () => service.GetCandlesAsync(
@@ -161,7 +171,8 @@ public sealed class PositionMarketServiceTests
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict).Object);
 
         await Assert.ThrowsAsync<NotSupportedException>(
             () => service.GetCandlesAsync(
@@ -199,7 +210,8 @@ public sealed class PositionMarketServiceTests
         var service = new PositionMarketService(
             identityStore.Object,
             snapshotService.Object,
-            marketDataProvider.Object);
+            marketDataProvider.Object,
+            new Mock<IInstrumentPricePrecisionReader>(MockBehavior.Strict).Object);
 
         await service.GetCandlesAsync(
             userId,

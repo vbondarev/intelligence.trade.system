@@ -17,7 +17,7 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -881,6 +881,10 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ClosedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("closed_at");
+
+                    b.Property<decimal?>("DisplayEntryPrice")
+                        .HasColumnType("numeric(38,18)")
+                        .HasColumnName("display_entry_price");
 
                     b.Property<Guid>("ExchangeAccountId")
                         .HasColumnType("uuid")

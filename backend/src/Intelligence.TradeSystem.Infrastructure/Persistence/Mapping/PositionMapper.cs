@@ -24,6 +24,7 @@ internal static class PositionMapper
         entity.SettlementAsset = position.SettlementAsset.Value;
         entity.Size = position.Size;
         entity.AverageEntryPrice = position.AverageEntryPrice;
+        entity.DisplayEntryPrice = position.DisplayEntryPrice;
         entity.PositionValue = position.PositionValue;
         entity.Leverage = position.Leverage;
         entity.MarkPrice = position.MarkPrice;
@@ -76,6 +77,7 @@ internal static class PositionMapper
             entity.UnrealizedPnl,
             entity.TakeProfit,
             entity.StopLoss,
-            entity.TrailingStop);
+            entity.TrailingStop,
+            entity.DisplayEntryPrice);
     }
 }

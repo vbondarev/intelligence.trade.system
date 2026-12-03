@@ -76,6 +76,45 @@ public sealed class RealtimePositionReconciliationServiceTests
     }
 
     [Fact]
+    public async Task Usdc_Display_Price_Uses_Accepted_Ws_Revisions_Without_Position_History()
+    {
+        var world = new RealtimeTestWorld();
+        var service = world.CreatePositionService();
+        var usdc = SettlementAsset.From("USDC");
+        var observed = OpenPosition(symbol: "BTCPERP", settlementAsset: usdc) with
+        {
+            DisplayEntryPrice = 101m,
+        };
+
+        var first = world.OpenObservation(T0, 10, observed) with { SettlementAsset = usdc };
+        (await service.ApplyAsync(world.UserId, 1, first)).Outcome.Should()
+            .Be(RealtimeObservationApplyOutcome.Applied);
+        world.ActivePositions.Single().DisplayEntryPrice.Should().Be(101m);
+
+        var newer = world.OpenObservation(T0.AddSeconds(1), 11, observed with { DisplayEntryPrice = 102m })
+            with { SettlementAsset = usdc };
+        var eventCount = world.Events.Count;
+        (await service.ApplyAsync(world.UserId, 1, newer)).Outcome.Should()
+            .Be(RealtimeObservationApplyOutcome.Applied);
+        var position = world.ActivePositions.Single();
+        position.DisplayEntryPrice.Should().Be(102m);
+        position.AverageEntryPrice.Should().Be(100m);
+        position.Changes.Should().ContainSingle();
+        world.Events.Skip(eventCount).Should().ContainSingle().Which.Should().BeOfType<PortfolioUpdatedEventV1>();
+
+        (await service.ApplyAsync(world.UserId, 1, first)).Outcome.Should()
+            .Be(RealtimeObservationApplyOutcome.Stale);
+        world.ActivePositions.Single().DisplayEntryPrice.Should().Be(102m);
+
+        var empty = world.OpenObservation(T0.AddSeconds(2), 12, observed with { DisplayEntryPrice = null })
+            with { SettlementAsset = usdc };
+        (await service.ApplyAsync(world.UserId, 1, empty)).Outcome.Should()
+            .Be(RealtimeObservationApplyOutcome.Applied);
+        world.ActivePositions.Single().DisplayEntryPrice.Should().BeNull();
+        world.Events.OfType<PositionChangedEventV1>().Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Repeated_Revision_Is_Duplicate_Without_New_Events()
     {
         var world = new RealtimeTestWorld();

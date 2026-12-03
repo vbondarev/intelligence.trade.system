@@ -12,6 +12,7 @@ export interface ReadPresentation {
 type Read = (signal: AbortSignal, presentation: ReadPresentation) => Promise<void>;
 export type ScreenReader = Omit<InvalidationScheduler, 'cancelPending' | 'dispose'> & {
   dispose: (reason?: 'access-revoked') => void;
+  invalidateWhile: (eligible: () => boolean) => void;
   refresh: () => void;
   refreshAfterWrite: () => boolean;
   supersedeExplicitRead: () => void;
@@ -93,13 +94,19 @@ export function createAutoUpdates(captureSessionRead?: () => SessionReadContext)
   function createReader(read: Read): ScreenReader {
     let explicitPending = false;
     let replacementExplicit = false;
+    let ordinaryPending = false;
+    let guardedInvalidation: (() => boolean) | null = null;
     let activeRead: { explicit: boolean } | null = null;
     const live = createInvalidationScheduler((signal, hasRecoveryRetry) => {
       // Замена завершает явное чтение на паузе и подчиняется правилам ошибок recovery.
       const current = { explicit: explicitPending };
       const replacedExplicit = replacementExplicit;
+      const eligible = ordinaryPending || current.explicit ? null : guardedInvalidation;
       explicitPending = false;
       replacementExplicit = false;
+      ordinaryPending = false;
+      guardedInvalidation = null;
+      if (eligible?.() === false) return Promise.resolve();
       if (!current.explicit && !isLive()) {
         dirty.add(reader);
         return Promise.resolve();
@@ -124,7 +131,7 @@ export function createAutoUpdates(captureSessionRead?: () => SessionReadContext)
 
       const version = generation;
       const isCurrent = replacedExplicit ? isExplicitCurrent
-        : () => isLive() && generation === version && !signal.aborted;
+        : () => isLive() && generation === version && !signal.aborted && eligible?.() !== false;
       const apply: ReadPresentation['apply'] = (commit, eligible) => {
         if (isCurrent() && eligible?.() !== false) commit();
       };
@@ -174,11 +181,19 @@ export function createAutoUpdates(captureSessionRead?: () => SessionReadContext)
         if (activeRead) activeRead.explicit = false;
       },
       invalidate() {
-        if (isLive()) live.invalidate();
-        else dirty.add(reader);
+        if (isLive()) {
+          ordinaryPending = true;
+          live.invalidate();
+        } else dirty.add(reader);
+      },
+      invalidateWhile(eligible) {
+        if (!isLive() || ordinaryPending || !eligible()) return;
+        guardedInvalidation = eligible;
+        live.invalidate();
       },
       recover() {
         if (isLive()) {
+          ordinaryPending = true;
           if (activeRead?.explicit) {
             explicitPending = true;
             replacementExplicit = true;
@@ -199,7 +214,14 @@ export function createAutoUpdates(captureSessionRead?: () => SessionReadContext)
       },
     };
     cancelResume();
-    readers.set(reader, { read, pause: () => { if (!activeRead?.explicit) live.cancelPending(); } });
+    readers.set(reader, {
+      read,
+      pause: () => {
+        guardedInvalidation = null;
+        ordinaryPending = false;
+        if (!activeRead?.explicit) live.cancelPending();
+      },
+    });
     return reader;
   }
 

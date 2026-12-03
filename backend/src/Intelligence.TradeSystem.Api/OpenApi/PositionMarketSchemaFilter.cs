@@ -10,6 +10,26 @@ internal sealed class PositionMarketSchemaFilter : ISchemaFilter
 {
     public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
     {
+        if (context.Type == typeof(PositionMarketResponse) && schema.Properties is { } properties)
+        {
+            if (properties.TryGetValue("instrumentPriceDecimals", out var scale) && scale is OpenApiSchema scaleSchema)
+            {
+                scaleSchema.Description = "Точность цены инструмента Bybit для отображения.";
+                scaleSchema.Minimum = "0";
+                scaleSchema.Maximum = "28";
+            }
+
+            if (properties.TryGetValue("instrumentPricePrecisionPending", out var pending) && pending is OpenApiSchema pendingSchema)
+            {
+                pendingSchema.Description = "Значение true присутствует только пока выполняется принятая загрузка точности.";
+            }
+
+            if (properties.TryGetValue("lastPriceText", out var price) && price is OpenApiSchema priceSchema)
+            {
+                priceSchema.Description = "Точная последняя цена в десятичной записи с точкой и без экспоненты.";
+            }
+        }
+
         if (context.Type != typeof(PositionCandlesResponse) ||
             schema.Properties is null ||
             !schema.Properties.TryGetValue("interval", out var intervalSchema) ||

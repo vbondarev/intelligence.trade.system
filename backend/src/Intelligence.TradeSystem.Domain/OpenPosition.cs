@@ -114,4 +114,7 @@ public sealed record OpenPosition(
     /// такое наблюдение не может быть применено к жизненному циклу позиции.
     /// </summary>
     public SettlementAsset? SettlementAsset { get; init; } = SettlementAsset;
+
+    /// <summary>Цена входа для сверки с биржей, отдельно от <see cref="AvgPrice"/>.</summary>
+    public decimal? DisplayEntryPrice { get; init; }
 }

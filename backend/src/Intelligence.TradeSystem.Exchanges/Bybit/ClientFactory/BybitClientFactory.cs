@@ -13,6 +13,13 @@ public static class BybitClientFactory
 {
     public static IBybitRestClient CreatePublicClient() => new BybitRestClient(static _ => { });
 
+    internal static IBybitRestClient CreateInstrumentPricePrecisionClient() => new BybitRestClient(options =>
+    {
+        options.OutputOriginalData = true;
+        options.RateLimitingBehaviour = RateLimitingBehaviour.Fail;
+        options.RequestTimeout = TimeSpan.FromSeconds(3);
+    });
+
     public static IBybitRestClient CreatePrivateClient(BybitCredentials credentials)
     {
         ArgumentNullException.ThrowIfNull(credentials);

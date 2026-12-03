@@ -4,6 +4,9 @@ import { createChart, type AutoscaleInfoProvider, type CandlestickSeriesPartialO
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PositionChart, type PositionChartLayout } from './PositionChart';
 import type { ChartVolume, PriceLevel } from './positionChartAdapter';
+import { toPriceLevels } from './positionChartAdapter';
+import { toChartLegend } from './positionChartLegend';
+import { marketFixture, positionFixture } from '../test/positionFixtures';
 
 vi.mock('lightweight-charts', () => ({
   ColorType: { Solid: 'solid' },
@@ -149,6 +152,68 @@ describe('PositionChart', () => {
     expect(within(legend).getByRole('heading', { name: 'Уровни рынка' })).toBeVisible();
     expect(within(legend).getByText('Последняя цена').previousElementSibling).toHaveStyle({ borderTopStyle: 'dashed' });
     expect(within(legend).getByText('Цена входа').previousElementSibling).toHaveStyle({ borderTopStyle: 'solid' });
+  });
+
+  it('показывает цены Bybit с точностью инструмента, сохраняя координаты расчётных линий', () => {
+    const { series } = chartFixture();
+    const market = marketFixture({
+      instrumentPriceDecimals: 4,
+      lastPriceText: '0.8000',
+      price: { ...marketFixture().price, lastPrice: .8 },
+      h1: { ...marketFixture().h1, support1: .0000000001, resistance1: .87774444 },
+    });
+    const position = positionFixture({
+      averageEntryPrice: .700008, breakEvenPrice: .7333333333333334,
+      legendPrices: { entrySource: 'usdcSessionAverage', entry: '0.70001', breakEven: '0.733333333333333333' },
+    });
+    const levels = toPriceLevels(position, market, '1h', 'open-preview');
+    render(<PositionChart candles={candles} levels={levels} legendLevels={toChartLegend(levels, position, market)}
+      dataKey="test:1h" presentation="open-preview" label="График позиции" />);
+    const legend = within(screen.getByRole('group', { name: 'Ценовые уровни' }));
+    const row = (label: string) => legend.getByText(label, { exact: true }).closest('li')!;
+    expect(row('Цена входа')).toHaveTextContent('0,70001');
+    expect(row('Цена входа')).toHaveTextContent('Линия: расчётный вход 0,700008');
+    expect(row('Безубыток')).toHaveTextContent('0,733333333333333333');
+    expect(row('Последняя цена')).toHaveTextContent('0,8000');
+    expect(row('Поддержка')).toHaveTextContent('0,0000000001');
+    expect(row('Поддержка')).toHaveTextContent('Расчёт приложения');
+    expect(row('Сопротивление')).toHaveTextContent('0,8777');
+    expect(row('Сопротивление')).toHaveTextContent('Расчёт приложения');
+    expect(series.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'Цена входа', price: .700008 }));
+    expect(series.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'Поддержка', price: .0000000001 }));
+    expect(series.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'Сопротивление', price: .87774444 }));
+    expect(series.createPriceLine).not.toHaveBeenCalledWith(expect.objectContaining({ price: .70001 }));
+  });
+
+  it('показывает доступную цену USDC без штриха при пропущенной расчётной линии', () => {
+    const { series } = chartFixture();
+    const position = positionFixture({ averageEntryPrice: null, legendPrices: { entry: '0.41', entrySource: 'usdcSessionAverage' } });
+    const layout = (entry: Parameters<typeof toChartLegend>[1]) => (
+      <PositionChart candles={candles} levels={[]} legendLevels={toChartLegend([], entry)} dataKey="test:1h"
+        presentation="open-preview" label="График позиции" />
+    );
+    const { rerender } = render(layout(position));
+    const row = screen.getByText('Цена входа', { exact: true }).closest('li')!;
+    expect(row).toHaveTextContent('0,41');
+    expect(row).toHaveTextContent('Расчётная линия входа недоступна');
+    expect(row.querySelector('.open-position-legend-line')).toBeNull();
+    expect(series.createPriceLine).not.toHaveBeenCalled();
+    rerender(layout(positionFixture({ averageEntryPrice: null, legendPrices: { entrySource: 'usdcSessionAverageUnavailable' } })));
+    expect(screen.queryByRole('group', { name: 'Ценовые уровни' })).not.toBeInTheDocument();
+  });
+
+  it('форматирует цены старого API без дополнительных нулей и раскрывает экспоненту', () => {
+    const position = positionFixture({ averageEntryPrice: 1.002e-12, stopLoss: null, takeProfit: 1.23 });
+    const levels = toPriceLevels(position, null, '1h', 'open-preview');
+    expect(toChartLegend(levels, position)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'entry', price: '0,000000000001002' }),
+      expect.objectContaining({ kind: 'takeProfit', price: '1,23' }),
+    ]));
+    expect(toChartLegend(levels, position).some(({ kind }) => kind === 'stopLoss')).toBe(false);
+    const market = marketFixture({ instrumentPriceDecimals: 0 });
+    const legendedPosition = positionFixture({ legendPrices: { entry: '123456789123456789.01234' } });
+    const precise = toChartLegend(toPriceLevels(legendedPosition, market, '1h', 'open-preview'), legendedPosition, market);
+    expect(precise.find(({ kind }) => kind === 'entry')?.price.replaceAll('\u00A0', ' ')).toBe('123 456 789 123 456 789,01234');
   });
 
   it('применяет свечи и объём одной выборки в двух рядах и очищает их одновременно', () => {

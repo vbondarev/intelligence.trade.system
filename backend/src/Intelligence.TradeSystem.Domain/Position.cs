@@ -39,7 +39,8 @@ public sealed class Position
         DateTimeOffset firstDetectedAt,
         DateTimeOffset lastObservedAt,
         PositionTrackingState trackingState,
-        DateTimeOffset? closedAt)
+        DateTimeOffset? closedAt,
+        decimal? displayEntryPrice)
     {
         Id = id;
         ExchangePositionKey = exchangePositionKey;
@@ -47,6 +48,7 @@ public sealed class Position
         SettlementAsset = settlementAsset;
         Size = size;
         AverageEntryPrice = averageEntryPrice;
+        DisplayEntryPrice = displayEntryPrice is > 0m ? displayEntryPrice : null;
         PositionValue = positionValue;
         Leverage = leverage;
         MarkPrice = markPrice;
@@ -73,6 +75,9 @@ public sealed class Position
     public SettlementAsset SettlementAsset { get; }
     public decimal Size { get; private set; }
     public decimal? AverageEntryPrice { get; private set; }
+
+    /// <summary>Цена входа для сверки с биржей, которая не участвует в расчётах и истории.</summary>
+    public decimal? DisplayEntryPrice { get; private set; }
 
     /// <summary>Стоимость позиции в <see cref="SettlementAsset"/>.</summary>
     public decimal? PositionValue { get; private set; }
@@ -119,7 +124,8 @@ public sealed class Position
         decimal? takeProfit = null,
         decimal? stopLoss = null,
         decimal? trailingStop = null,
-        PositionChangeCause cause = PositionChangeCause.InitialObservation)
+        PositionChangeCause cause = PositionChangeCause.InitialObservation,
+        decimal? displayEntryPrice = null)
     {
         var id = PositionId.New();
         ValidateState(
@@ -159,7 +165,8 @@ public sealed class Position
             firstDetectedAt,
             lastObservedAt,
             PositionTrackingState.Active,
-            null);
+            null,
+            displayEntryPrice);
 
         var snapshot = position.CreateSnapshot();
         position._changes.Add(new PositionChange(
@@ -192,7 +199,8 @@ public sealed class Position
         decimal? unrealizedPnl = null,
         decimal? takeProfit = null,
         decimal? stopLoss = null,
-        decimal? trailingStop = null)
+        decimal? trailingStop = null,
+        decimal? displayEntryPrice = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ValidateState(
@@ -248,7 +256,8 @@ public sealed class Position
             firstDetectedAt,
             lastObservedAt,
             trackingState,
-            closedAt);
+            closedAt,
+            displayEntryPrice);
 
         DateTimeOffset? previousOccurredAt = null;
         for (var index = 0; index < history.Length; index++)
@@ -305,7 +314,8 @@ public sealed class Position
         decimal? takeProfit = null,
         decimal? stopLoss = null,
         decimal? trailingStop = null,
-        PositionChangeCause cause = PositionChangeCause.ExchangeObservation)
+        PositionChangeCause cause = PositionChangeCause.ExchangeObservation,
+        decimal? displayEntryPrice = null)
     {
         if (TrackingState == PositionTrackingState.Closed)
             throw new InvalidOperationException(
@@ -347,6 +357,7 @@ public sealed class Position
 
         Size = size;
         AverageEntryPrice = averageEntryPrice;
+        DisplayEntryPrice = displayEntryPrice is > 0m ? displayEntryPrice : null;
         PositionValue = positionValue;
         Leverage = leverage;
         MarkPrice = markPrice;

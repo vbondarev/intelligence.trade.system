@@ -6,7 +6,8 @@ namespace Intelligence.TradeSystem.Application.Market.Positions;
 public sealed class PositionMarketService(
     IPositionMarketIdentityStore identityStore,
     IMarketSnapshotService marketSnapshotService,
-    IMarketDataProvider marketDataProvider)
+    IMarketDataProvider marketDataProvider,
+    IInstrumentPricePrecisionReader instrumentPricePrecisionReader)
 {
     public const int DefaultCandleLimit = 200;
     public const int MaxCandleLimit = 500;
@@ -32,7 +33,12 @@ public sealed class PositionMarketService(
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return new PositionMarketContext(identity, snapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+        var precision = instrumentPricePrecisionReader.Read(
+            identity.ExchangeId,
+            identity.MarketCategory,
+            identity.Symbol);
+        return new PositionMarketContext(identity, snapshot, precision);
     }
 
     public async Task<PositionCandles?> GetCandlesAsync(

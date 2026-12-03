@@ -3,6 +3,17 @@ import type { PositionSide, PositionTrackingState } from '../portfolio/portfolio
 
 export type MarketCategory = 'linear' | 'inverse';
 
+export type PositionLegendEntrySource = 'positionAverage' | 'usdcSessionAverage' | 'usdcSessionAverageUnavailable';
+
+export interface PositionLegendPrices {
+  entry?: string;
+  breakEven?: string;
+  stopLoss?: string;
+  takeProfit?: string;
+  liquidation?: string;
+  entrySource?: PositionLegendEntrySource;
+}
+
 /**
  * Полное текущее состояние позиции. `positionValue` и `unrealizedPnl` выражены в
  * `settlementAsset`, а не в USD; `null` означает «неизвестно», а не ноль.
@@ -30,6 +41,7 @@ export interface PositionDetails {
   trailingStop: number | null;
   settlementAsset: string;
   marketValuation?: MarketValuation | null;
+  legendPrices?: PositionLegendPrices;
 }
 
 export interface MarketCandle {
@@ -136,6 +148,9 @@ export interface PositionMarket {
   marketCategory: MarketCategory;
   capturedAt: string;
   price: MarketPrice;
+  instrumentPriceDecimals?: number;
+  instrumentPricePrecisionPending?: true;
+  lastPriceText?: string;
   derivatives: MarketDerivatives;
   orderBook: MarketOrderBook;
   tradeFlow: MarketTradeFlow;

@@ -13,12 +13,14 @@ import {
 } from 'lightweight-charts';
 import { isMarketPriceLevel, type ChartCandle, type ChartVolume, type PriceLevel } from './positionChartAdapter';
 import { chartPriceScale, formatChartPrice } from './chartPriceFormat';
+import { toChartLegend, type ChartLegendLevel } from './positionChartLegend';
 
 interface PositionChartProps {
   candles: readonly ChartCandle[];
   volumes?: readonly ChartVolume[];
   priceUnit?: string | null;
   levels: readonly PriceLevel[];
+  legendLevels?: readonly ChartLegendLevel[];
   /** Позиция и интервал: при смене набора свечей масштаб подгоняется под новые данные. */
   dataKey: string;
   label: string;
@@ -106,7 +108,9 @@ function viewDescription(view: ChartView | null) {
  * компонента и удаляется при unmount; данные и price lines обновляются без пересоздания chart.
  * Размер следует за контейнером через встроенный `ResizeObserver` (`autoSize`).
  */
-export function PositionChart({ candles, volumes, priceUnit, levels, dataKey, label, presentation, layout, onLevelsModeChange }: PositionChartProps) {
+export function PositionChart({
+  candles, volumes, priceUnit, levels, legendLevels, dataKey, label, presentation, layout, onLevelsModeChange,
+}: PositionChartProps) {
   const openPreview = presentation === 'open-preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -564,25 +568,31 @@ export function PositionChart({ candles, volumes, priceUnit, levels, dataKey, la
 
   const atStart = !view?.time || view.time.from <= (candles[0]?.time ?? Infinity);
   const atEnd = !view?.time || view.time.to >= (candles.at(-1)?.time ?? -Infinity);
+  const legend = openPreview ? legendLevels ?? toChartLegend(levels) : [];
   return (
     <>
       <div ref={containerRef} className="position-chart" role="group" aria-label={label}
         tabIndex={openPreview ? 0 : undefined} onKeyDown={openPreview ? handleChartKeys : undefined} />
-      {openPreview && levels.length > 0 && (
+      {legend.length > 0 && (
         <div className="open-position-chart-legend" role="group" aria-label="Ценовые уровни">
           <div className="open-position-chart-legend-groups">
             {[false, true].map((market) => {
-              const group = levels.filter((level) => isMarketPriceLevel(level) === market);
+              const group = legend.filter((level) => isMarketPriceLevel(level) === market);
               if (group.length === 0) return null;
               return (
                 <section key={String(market)}>
                   <h4>{market ? 'Уровни рынка' : 'Уровни позиции'}</h4>
                   <ul className="position-chart-levels" role="list">
-                    {group.map(({ kind, title, price, color, dashed }) => (
+                    {group.map(({ kind, title, price, line, note, calculatedEntry }) => (
                       <li key={kind}>
-                        <span className="open-position-legend-line" style={{ borderColor: color, borderTopStyle: dashed ? 'dashed' : 'solid' }} aria-hidden="true" />
-                        <span>{title}</span>
-                        <strong>{formatChartPrice(price)}{priceUnit && <> <span className="open-position-unit">{priceUnit}</span></>}</strong>
+                        {line && <span className="open-position-legend-line"
+                          style={{ borderColor: line.color, borderTopStyle: line.dashed ? 'dashed' : 'solid' }} aria-hidden="true" />}
+                        <span className="open-position-legend-title">{title}</span>
+                        <strong className="open-position-legend-price">{price}{priceUnit && <> <span className="open-position-unit">{priceUnit}</span></>}</strong>
+                        {note && <span className="open-position-legend-note">{note}</span>}
+                        {calculatedEntry && <span className="open-position-legend-note">
+                          Линия: расчётный вход {calculatedEntry}{priceUnit && <> <span className="open-position-unit">{priceUnit}</span></>}
+                        </span>}
                       </li>
                     ))}
                   </ul>
