@@ -51,6 +51,22 @@ camelCase, GUID в стандартном строковом представл�
 применяются инфраструктурой API. Legacy serializer
 `api/market-analysis` не изменяется.
 
+Для легенды встроенной карточки `PositionMarketResponse` дополняется
+необязательными `instrumentPriceDecimals`, `instrumentPricePrecisionPending`
+и `lastPriceText`. Точность соответствует `priceScale` Bybit проверенного
+инструмента. `instrumentPricePrecisionPending` показывает, что фоновая загрузка
+принята и ещё выполняется. При недоступности метаданных клиент может отобразить
+цены без дополнения нулями. `lastPriceText` передаёт десятичное значение последней
+цены строкой с точкой и без экспоненты. Исходное числовое поле сохраняется.
+
+Необязательный `PositionResponse.legendPrices` передаёт десятичные строки
+`entry`, `breakEven`, `stopLoss`, `takeProfit` и `liquidation` в том же формате.
+`entrySource` принимает `positionAverage`, `usdcSessionAverage` или
+`usdcSessionAverageUnavailable`. Для принятой линейной позиции USDC с доступной
+ценой `sessionAvgPrice` строка `entry` содержит цену для сверки с Bybit.
+`averageEntryPrice` сохраняет значение расчётного входа. Добавленные поля
+предназначены для отображения и отсутствуют в расчётном рыночном снимке.
+
 Для всех поддерживаемых JSON media types, включая `application/json`,
 `text/json`, `application/problem+json` и `application/*+json` vendor types,
 применяются одни и те же v1-правила. Выбор JSON-compatible `Accept` не меняет

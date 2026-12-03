@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1239,6 +1239,72 @@ describe('HomePage async race protection', () => {
 });
 
 describe('HomePage position navigation', () => {
+  it.each(['тишина', 'промежуточное чтение', 'уход со вкладки', 'пауза', 'отзыв доступа', 'сетевой отказ'] as const)(
+    'завершает ожидающую точность графика в согласованный срок: %s', async (scenario) => {
+      const btc = position();
+      const positionPath = `/bff/me/positions/${btc.id}`;
+      const marketPath = `${positionPath}/market`;
+      const market = marketFixture({ positionId: btc.id });
+      let reads = 0;
+      let revoked = false;
+      const requests = renderHome('/app', {
+        ...accountRoutes([mainAccount]),
+        [positionPath]: () => revoked ? problem(404, 'resource_not_found') : jsonResponse(positionFixture({ id: btc.id })),
+        [marketPath]: () => {
+          reads += 1;
+          if (scenario === 'сетевой отказ' && reads === 2) return problem(503, 'market_data_unavailable');
+          if (reads <= (scenario === 'промежуточное чтение' ? 2 : 1)) {
+            return jsonResponse({ ...market, instrumentPricePrecisionPending: true });
+          }
+          return jsonResponse({ ...market, instrumentPriceDecimals: 2 });
+        },
+        [positionPath + '/candles?interval=1h&limit=200']: () => jsonResponse(candlesFixture()),
+        [positionPath + '/evaluation']: () => new Response(null, { status: 204 }),
+      });
+      await userEvent.click(await screen.findByRole('link', { name: 'BTCUSDT · 0,15 LONG' }));
+      const card = within(screen.getByRole('region', { name: 'BTCUSDT' }));
+      const marketTab = await card.findByRole('tab', { name: 'Рынок' });
+      await waitFor(() => expect(urls(requests, marketPath)).toHaveLength(1));
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      vi.useFakeTimers();
+      try {
+        await advance(10_000);
+        expect(reads).toBe(1);
+        fireEvent.click(marketTab);
+        const legend = card.getByRole('group', { name: 'Ценовые уровни' });
+        const lastPrice = within(legend).getByText('Последняя цена', { exact: true }).parentElement!;
+        expect(lastPrice).not.toHaveTextContent(/61.000,00/);
+        await advance(4000);
+        if (scenario === 'промежуточное чтение') {
+          await act(async () => { emitRealtime({ type: 'recovery' }); });
+          expect(reads).toBe(2);
+        } else if (scenario === 'уход со вкладки') {
+          fireEvent.click(card.getByRole('tab', { name: 'Сводка' }));
+        } else if (scenario === 'пауза') {
+          fireEvent.click(screen.getByRole('button', { name: 'Приостановить автообновление' }));
+        } else if (scenario === 'отзыв доступа') {
+          revoked = true;
+          await act(async () => { emitRealtime({ type: 'position.updated', positionId: btc.id }); });
+        }
+        await advance(4999);
+        const before = scenario === 'промежуточное чтение' ? 2 : 1;
+        expect(reads).toBe(before);
+        await advance(1);
+        const canceled = ['уход со вкладки', 'пауза', 'отзыв доступа'].includes(scenario);
+        expect(reads).toBe(canceled ? before : before + 1);
+        if (scenario === 'тишина' || scenario === 'промежуточное чтение') expect(lastPrice).toHaveTextContent(/61.000,00/);
+        if (scenario === 'сетевой отказ') {
+          expect(lastPrice).not.toHaveTextContent(/61.000,00/);
+          expect(card.getByRole('group', { name: /Свечной график/ })).toBeVisible();
+        }
+        await advance(9000);
+        expect(reads).toBe(canceled ? before : before + 1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('показывает в карточке один принятый снимок, даже если список ещё хранит прежние значения', async () => {
     const btc = position();
     const detail = deferred<Response>();

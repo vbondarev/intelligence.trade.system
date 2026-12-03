@@ -215,6 +215,23 @@ public sealed class PositionEndpointsTests
         factory.TokenEndpoint.Count.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(PositionPath, """{"averageEntryPrice":0.935,"legendPrices":{"entry":"0.935123456789012345","entrySource":"usdcSessionAverage"}}""")]
+    [InlineData(PositionPath + "/market", """{"instrumentPriceDecimals":4,"instrumentPricePrecisionPending":false,"lastPriceText":"0.935123456789012345"}""")]
+    public async Task Position_reads_forward_legend_metadata_without_changing_price_digits(string path, string payload)
+    {
+        using var factory = new BffApplicationFactory();
+        factory.Api.Responder = (_, _) => Task.FromResult(RecordingHttpHandler.Json(HttpStatusCode.OK, payload));
+        using var browser = factory.CreateBrowser();
+        await browser.SignInAsync();
+
+        using var response = await browser.Client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().Be(payload);
+    }
+
     [Fact]
     public async Task Candles_forward_only_interval_and_limit_url_encoded()
     {

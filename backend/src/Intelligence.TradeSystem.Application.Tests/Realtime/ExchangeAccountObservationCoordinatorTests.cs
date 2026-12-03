@@ -54,6 +54,49 @@ public sealed partial class ExchangeAccountObservationCoordinatorTests
     }
 
     [Fact]
+    public async Task Scoped_Rest_Without_Usdc_Settlement_Preserves_Price_Until_Full_Recovery()
+    {
+        var world = new RealtimeTestWorld();
+        using var provider = world.CreateServiceProvider();
+        var coordinator = provider.GetRequiredService<ExchangeAccountObservationCoordinator>();
+        var usdc = SettlementAsset.From("USDC");
+        var initial = OpenPosition("BTCPERP", settlementAsset: usdc) with { DisplayEntryPrice = 101m };
+        var observation = world.OpenObservation(T0, 1, initial) with { SettlementAsset = usdc };
+        (await world.CreatePositionService().ApplyAsync(world.UserId, 1, observation)).Outcome
+            .Should().Be(RealtimeObservationApplyOutcome.Applied);
+        var previousId = world.ActivePositions.Single().Id;
+
+        var recovered = initial with { DisplayEntryPrice = 103m };
+        world.Provider.SetExchangePosition(recovered);
+        world.Provider.OnPositionsRequest = () =>
+        {
+            if (world.Provider.PositionRequests[^1] == "BTCPERP")
+            {
+                var scoped = initial with { SettlementAsset = null, DisplayEntryPrice = null };
+                world.Provider.PositionsObservationOverride = OpenPositionsObservation.Complete(
+                    MarketCategory.Linear, "BTCPERP", world.Clock.UtcNow, [scoped]);
+            }
+            else
+            {
+                world.ActivePositions.Single().DisplayEntryPrice.Should().Be(101m);
+                world.Provider.PositionsObservationOverride = null;
+            }
+        };
+        var close = world.CloseObservation(T0.AddSeconds(2), 2, "BTCPERP") with { SettlementAsset = usdc };
+        coordinator.TryEnqueue(world.UserId, 1, close).Should().BeTrue();
+
+        var results = await coordinator.ProcessPendingAsync(world.UserId, world.AccountId);
+
+        results.Should().ContainSingle().Which.Outcome.Should().Be(RealtimeObservationApplyOutcome.RecoveryRequired);
+        world.Provider.PositionRequests.Should().Equal("BTCPERP", null);
+        var position = world.ActivePositions.Should().ContainSingle().Which;
+        position.Id.Should().Be(previousId);
+        position.DisplayEntryPrice.Should().Be(103m);
+        position.AverageEntryPrice.Should().Be(100m);
+        world.Events.OfType<PositionChangedEventV1>().Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Buffer_Overflow_Marks_Recovery_And_Runs_Full_Sync_Instead_Of_Applying_Buffer()
     {
         var world = new RealtimeTestWorld();

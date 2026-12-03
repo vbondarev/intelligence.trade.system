@@ -15,6 +15,7 @@ import type { PositionsView } from '../portfolio/portfolioTypes';
 import type { ExchangeAccount } from '../connections/connectionTypes';
 import { OpenPositionActions, OpenPositionAssessment, OpenPositionSummary, OpenPositionTime } from './OpenPositionPreview';
 import { PositionChart, type PositionChartLayout } from './PositionChart';
+import { toChartLegend } from './positionChartLegend';
 import { OpenPositionMarketChartControls } from './OpenPositionMarketChartControls';
 import { PositionChartData } from './PositionChartData';
 import { toChartCandles, toOpenPositionChartData, toPriceLevels, type ChartCandle } from './positionChartAdapter';
@@ -51,6 +52,8 @@ import type {
 } from './positionTypes';
 
 const NO_CANDLES: readonly ChartCandle[] = [];
+// На секунду больше максимального срока принятой попытки на сервере.
+const PRICE_PRECISION_FOLLOW_UP_MS = 9_000;
 const OPEN_PREVIEW_INTERVAL_LABELS: Record<ChartInterval, string> = {
   '15m': '15 мин',
   '1h': '1 ч',
@@ -176,6 +179,8 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const evaluationRead = useRef<ScreenReader | null>(null);
   const positionGeneration = useRef(0);
   const marketGeneration = useRef(0);
+  const precisionCycle = useRef<{ followedUp: boolean } | null>(null);
+  const pendingPrecisionPosition = useRef<string | null>(null);
   const candlesGeneration = useRef(0);
   const evaluationGeneration = useRef(0);
   const opening = useRef(Symbol('position-opening'));
@@ -310,15 +315,20 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       return getPositionMarket(id, signal).then(
       (value) => view.apply(() => {
         if (isCurrent()) {
+          pendingPrecisionPosition.current = value.instrumentPricePrecisionPending === true ? id : null;
           setMarket(loaded(id, value));
         }
       }, isCurrent),
       (error: unknown) => {
         if (isCurrent()) {
           view.fail(error, () => {
-            if (isCurrent()) setMarket((current) => failed(id, toErrorNotice(error, 'Не удалось загрузить рыночный контекст. Повторите попытку позже.', view.kind === 'live'), current));
+            if (isCurrent()) {
+              pendingPrecisionPosition.current = null;
+              setMarket((current) => failed(id, toErrorNotice(error, 'Не удалось загрузить рыночный контекст. Повторите попытку позже.', view.kind === 'live'), current));
+            }
           }, () => {
             marketGeneration.current += 1;
+            pendingPrecisionPosition.current = null;
             setMarket(failed(id, toErrorNotice(error, 'Не удалось загрузить рыночный контекст. Повторите попытку позже.'), null));
           }, isCurrent);
         }
@@ -446,6 +456,26 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const chartPresentation = openPreview ? 'open-preview' : undefined;
   const intervalLabels = openPreview ? OPEN_PREVIEW_INTERVAL_LABELS : CHART_INTERVAL_LABELS;
   const marketValue = currentMarket?.value ?? null;
+  const precisionCycleActive = openPreview && activeTab === 'market' && pausedAt === null
+    && notFound !== id;
+  const precisionPending = currentMarket?.error === null && marketValue?.instrumentPricePrecisionPending === true;
+  useLayoutEffect(() => {
+    if (!precisionCycleActive) return;
+    precisionCycle.current = { followedUp: false };
+    return () => { precisionCycle.current = null; };
+  }, [id, precisionCycleActive]);
+  useEffect(() => {
+    const cycle = precisionCycle.current;
+    if (!precisionCycleActive || !precisionPending || !cycle || cycle.followedUp) return;
+    const timer = window.setTimeout(() => {
+      const eligible = () => isPositionAccessible() && cycle === precisionCycle.current
+        && pendingPrecisionPosition.current === id;
+      if (!eligible()) return;
+      cycle.followedUp = true;
+      marketRead.current?.invalidateWhile(eligible);
+    }, PRICE_PRECISION_FOLLOW_UP_MS);
+    return () => window.clearTimeout(timer);
+  }, [id, isPositionAccessible, precisionCycleActive, precisionPending]);
   const candlesValue = currentCandles?.value ?? null;
   const { candles: chartCandles, volumes } = useMemo(
     () => openPreview && candlesValue !== null
@@ -456,6 +486,10 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const levels = useMemo(
     () => toPriceLevels(positionValue, marketValue, interval, chartPresentation),
     [positionValue, marketValue, interval, chartPresentation],
+  );
+  const legendLevels = useMemo(
+    () => openPreview ? toChartLegend(levels, positionValue, marketValue) : undefined,
+    [levels, positionValue, marketValue, openPreview],
   );
 
   function handleEvaluate() {
@@ -606,6 +640,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
       volumes={volumes}
       priceUnit={previewUnits?.price}
       levels={levels}
+      legendLevels={legendLevels}
       dataKey={candlesKey}
       label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
       presentation={chartPresentation}

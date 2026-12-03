@@ -92,6 +92,9 @@ public sealed class PositionMarketSwaggerTests : IClassFixture<ApiWebApplication
                 "d1",
                 "sentiment",
                 "tags",
+                "instrumentPriceDecimals",
+                "instrumentPricePrecisionPending",
+                "lastPriceText",
             ]);
         marketProperties.EnumerateObject().Select(property => property.Name)
             .Should().NotContain("portfolio")

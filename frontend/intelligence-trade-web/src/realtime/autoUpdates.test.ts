@@ -9,6 +9,54 @@ function deferred() {
 }
 
 describe('пауза автоматических обновлений', () => {
+  it('отменяет отложенное чтение до запроса и после начала, сохраняя обычную очередь', async () => {
+    const updates = createAutoUpdates();
+    const first = deferred();
+    const second = deferred();
+    const third = deferred();
+    const applied = vi.fn();
+    const read = vi.fn(async (_: AbortSignal, view: ReadPresentation) => {
+      await [first, second, third][read.mock.calls.length - 1]?.promise;
+      view.apply(applied);
+    });
+    const reader = updates.createReader(read);
+    let eligible = true;
+
+    reader.refresh();
+    reader.invalidateWhile(() => eligible);
+    eligible = false;
+    first.resolve();
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledOnce());
+    expect(read).toHaveBeenCalledOnce();
+
+    eligible = true;
+    reader.invalidateWhile(() => eligible);
+    expect(read).toHaveBeenCalledTimes(2);
+    eligible = false;
+    reader.invalidate();
+    second.resolve();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(applied).toHaveBeenCalledOnce();
+    third.resolve();
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(2));
+    reader.dispose();
+  });
+
+  it('объединяет обычное ожидающее чтение с отложенным', async () => {
+    const updates = createAutoUpdates();
+    const first = deferred();
+    const read = vi.fn(async () => { if (read.mock.calls.length === 1) await first.promise; });
+    const reader = updates.createReader(read);
+    let eligible = true;
+    reader.refresh();
+    reader.invalidateWhile(() => eligible);
+    reader.invalidate();
+    eligible = false;
+    first.resolve();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    reader.dispose();
+  });
+
   it('откладывает подтверждающий GET во время resume и заменяет активное чтение на паузе', async () => {
     const updates = createAutoUpdates();
     const waitForRead = deferred();

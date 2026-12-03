@@ -1,4 +1,4 @@
-﻿using Intelligence.TradeSystem.Application.Concurrency;
+using Intelligence.TradeSystem.Application.Concurrency;
 using Intelligence.TradeSystem.Application.Portfolio;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Identity;
@@ -413,6 +413,7 @@ public sealed class PositionRepository(TradeSystemDbContext dbContext) : IPositi
                         .SetProperty(entity => entity.MarketCategory, mapped.MarketCategory)
                         .SetProperty(entity => entity.Size, mapped.Size)
                         .SetProperty(entity => entity.AverageEntryPrice, mapped.AverageEntryPrice)
+                        .SetProperty(entity => entity.DisplayEntryPrice, mapped.DisplayEntryPrice)
                         .SetProperty(entity => entity.PositionValue, mapped.PositionValue)
                         .SetProperty(entity => entity.Leverage, mapped.Leverage)
                         .SetProperty(entity => entity.MarkPrice, mapped.MarkPrice)

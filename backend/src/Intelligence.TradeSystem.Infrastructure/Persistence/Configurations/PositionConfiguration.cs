@@ -1,4 +1,4 @@
-﻿using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -44,6 +44,7 @@ public sealed class PositionConfiguration : IEntityTypeConfiguration<PositionEnt
 
         ConfigureDecimal(builder.Property(position => position.Size).HasColumnName("size").IsRequired());
         ConfigureDecimal(builder.Property(position => position.AverageEntryPrice).HasColumnName("average_entry_price"));
+        ConfigureDecimal(builder.Property(position => position.DisplayEntryPrice).HasColumnName("display_entry_price"));
         ConfigureDecimal(builder.Property(position => position.PositionValue).HasColumnName("position_value"));
         ConfigureDecimal(builder.Property(position => position.Leverage).HasColumnName("leverage"));
         ConfigureDecimal(builder.Property(position => position.MarkPrice).HasColumnName("mark_price"));

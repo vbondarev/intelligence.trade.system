@@ -19,6 +19,58 @@ public sealed class PositionReadRepositoryPostgreSqlTests(PostgreSqlFixture fixt
         new(2026, 9, 20, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task Display_entry_price_round_trips_through_Position_CAS_and_owned_detail()
+    {
+        var owner = CreateAccount(UserId.New());
+        var position = CreatePosition(owner.Id, "BTCPERP", T0, settlementAsset: "USDC");
+        await Persist(owner, [position]);
+
+        await using var firstContext = fixture.CreateContext();
+        var firstRepository = new PositionRepository(firstContext);
+        var first = (await firstRepository.GetByIdAsync(owner.UserId, position.Id))!;
+        Assert.Null(first.Value.DisplayEntryPrice);
+        first.Value.ApplyObservation(
+            size: 1m,
+            observedAt: T0.AddSeconds(1),
+            averageEntryPrice: 100m,
+            positionValue: 100m,
+            leverage: 2m,
+            markPrice: 100m,
+            unrealizedPnl: 0m,
+            displayEntryPrice: 101.000000000000000123m);
+        await firstRepository.SaveAsync(owner.UserId, first.Value, first.Version);
+
+        await using var secondContext = fixture.CreateContext();
+        var secondRepository = new PositionRepository(secondContext);
+        var saved = (await secondRepository.GetByIdAsync(owner.UserId, position.Id))!;
+        Assert.Equal(101.000000000000000123m, saved.Value.DisplayEntryPrice);
+        Assert.Equal(100m, saved.Value.AverageEntryPrice);
+        Assert.Single(saved.Value.Changes);
+        var detailRepository = new PositionReadRepository(secondContext);
+        var detail = (await detailRepository.GetByIdAsync(owner.UserId, position.Id))!;
+        Assert.Equal(saved.Value.DisplayEntryPrice, detail.DisplayEntryPrice);
+        Assert.Equal(100m, detail.ListItem.AverageEntryPrice);
+        Assert.Null(await detailRepository.GetByIdAsync(UserId.New(), position.Id));
+
+        await Assert.ThrowsAsync<Intelligence.TradeSystem.Application.Concurrency.ConcurrencyConflictException>(
+            () => secondRepository.SaveAsync(owner.UserId, first.Value, first.Version));
+        saved.Value.ApplyObservation(
+            size: 1m,
+            observedAt: T0.AddSeconds(2),
+            averageEntryPrice: 100m,
+            positionValue: 100m,
+            leverage: 2m,
+            markPrice: 100m,
+            unrealizedPnl: 0m);
+        await secondRepository.SaveAsync(owner.UserId, saved.Value, saved.Version);
+
+        await using var thirdContext = fixture.CreateContext();
+        var cleared = (await new PositionReadRepository(thirdContext).GetByIdAsync(owner.UserId, position.Id))!;
+        Assert.Null(cleared.DisplayEntryPrice);
+        Assert.Equal(100m, cleared.ListItem.AverageEntryPrice);
+    }
+
+    [Fact]
     public async Task Counts_use_one_query_for_every_position_state_of_one_owned_account_without_a_snapshot()
     {
         var userId = UserId.New();

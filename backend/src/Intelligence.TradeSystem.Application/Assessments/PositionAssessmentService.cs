@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Decisions;
@@ -10,15 +9,11 @@ namespace Intelligence.TradeSystem.Application.Assessments;
 /// <summary>
 /// Оркестрирует детерминированную оценку позиции без IO и без формирования рекомендации.
 /// </summary>
-public sealed class PositionAssessmentService
+public sealed class PositionAssessmentService : IPositionAssessmentService
 {
     /// <summary>
     /// Создаёт immutable assessment из одного согласованного воспроизводимого входа.
     /// </summary>
-    [SuppressMessage(
-        "Performance",
-        "CA1822",
-        Justification = "Сервис остаётся instance-scoped для единообразного application DI-контракта.")]
     public PositionAssessment Assess(PositionAssessmentInput input)
     {
         ArgumentNullException.ThrowIfNull(input);

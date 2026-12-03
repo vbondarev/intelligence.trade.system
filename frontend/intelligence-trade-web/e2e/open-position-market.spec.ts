@@ -2,9 +2,11 @@ import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { candleFixture, candlesFixture, marketFixture, positionFixture } from '../src/test/positionFixtures';
 import { MAIN_ID, mockBusinessData, mockPositionPage } from './uiMock';
 
-async function openMarket(page: Page, missingFunding = false) {
+async function openMarket(page: Page, missingFunding = false, precision: 'legacy' | 'available' | 'pending' = 'legacy') {
   let hub: WebSocketRoute | undefined;
   let candlesAvailable = true;
+  let precisionAvailable = precision === 'available';
+  let marketReads = 0;
   await mockBusinessData(page);
   await mockPositionPage(page);
   await page.route('**/bff/auth/session', route => route.fulfill({
@@ -25,14 +27,30 @@ async function openMarket(page: Page, missingFunding = false) {
   const market = marketFixture({
     positionId: 'btc', symbol: 'XRPUSDT',
     price: { ...base.price, lastPrice: .935 },
-    h1: { ...base.h1, support1: .924, support2: null, resistance1: .943, resistance2: .944 },
+    h1: { ...base.h1, support1: .924, support2: null, resistance1: .943, resistance2: .944, trendStrength: .82 },
     h4: { ...base.h4, support1: .915, support2: .91, resistance1: .946, resistance2: .947 },
+    ...(precision !== 'legacy' && {
+      instrumentPriceDecimals: 4,
+      lastPriceText: '0.935',
+      d1: { ...base.d1, support1: null, support2: null, resistance1: null, resistance2: null, volumeRatio: 2.7 },
+    }),
   });
-  await page.route('**/bff/me/positions/btc/market', route => missingFunding
-    ? route.fulfill({ status: 503 })
-    : route.fulfill({ json: { ...market, derivatives: { ...market.derivatives, fundingRate: 0 } } }));
+  await page.route('**/bff/me/positions/btc/market', route => {
+    marketReads += 1;
+    if (missingFunding) return route.fulfill({ status: 503 });
+    const pending = precision === 'pending' && !precisionAvailable;
+    return route.fulfill({ json: {
+      ...market,
+      ...(pending && { instrumentPriceDecimals: undefined, instrumentPricePrecisionPending: true }),
+      derivatives: { ...market.derivatives, fundingRate: 0 },
+    } });
+  });
   await page.route('**/bff/me/positions/btc', route => route.fulfill({
-    json: positionFixture({ id: 'btc', exchangeAccountId: MAIN_ID, symbol: 'XRPUSDT', side: 'short', liquidationPrice: 139.78232036, averageEntryPrice: 0.935, breakEvenPrice: .936 }),
+    json: positionFixture({
+      id: 'btc', exchangeAccountId: MAIN_ID, symbol: 'XRPUSDT', side: 'short', liquidationPrice: 139.78232036,
+      averageEntryPrice: 0.935, breakEvenPrice: .936,
+      ...(precision !== 'legacy' && { legendPrices: { entry: '0.935123456789012345', entrySource: 'positionAverage' } }),
+    }),
   }));
   await page.route('**/bff/me/positions/btc/candles?*', route => {
     const interval = new URL(route.request().url()).searchParams.get('interval') ?? '1h';
@@ -50,6 +68,8 @@ async function openMarket(page: Page, missingFunding = false) {
   await page.getByRole('tab', { name: 'Рынок' }).click();
   return {
     market: page.getByRole('tabpanel', { name: 'Рынок' }),
+    getMarketReads: () => marketReads,
+    makePrecisionAvailable: () => { precisionAvailable = true; },
     async refreshCandles(available: boolean) {
       await expect.poll(() => hub !== undefined).toBe(true);
       candlesAvailable = available;
@@ -57,6 +77,103 @@ async function openMarket(page: Page, missingFunding = false) {
     },
   };
 }
+
+test('легенда выравнивает цены в обеих группах и сохраняет дробные цифры Bybit', async ({ page }) => {
+  const { market } = await openMarket(page, false, 'available');
+  const legend = market.getByRole('group', { name: 'Ценовые уровни' });
+  const groups = legend.locator('.open-position-chart-legend-groups > section');
+  await expect(groups).toHaveCount(2);
+  await expect(legend).toContainText('0,935123456789012345');
+  await expect(legend).toContainText('0,9350');
+
+  // Измеряем ширину контейнера независимо от viewport и бокового списка.
+  await legend.evaluate(element => { element.style.width = '640px'; });
+  const wide = await groups.evaluateAll(items => items.map(item => {
+    const bounds = item.getBoundingClientRect();
+    const style = getComputedStyle(item);
+    const rows = [...item.querySelectorAll('li')].map(row => ({
+      edge: row.querySelector('.open-position-legend-price')!.getBoundingClientRect().right,
+      stroke: row.querySelector('.open-position-legend-line')!.getBoundingClientRect().left,
+      name: row.querySelector('.open-position-legend-line')!.nextElementSibling!.getBoundingClientRect().left,
+    }));
+    return {
+      top: bounds.top, width: bounds.width, right: bounds.right,
+      border: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+      rows,
+    };
+  }));
+  expect(wide[0]!.top).toBeCloseTo(wide[1]!.top);
+  expect(wide[0]!.width / wide[1]!.width).toBeCloseTo(1.5, 2);
+  for (const group of wide) {
+    expect(group.border).toEqual(['0px', '0px', '0px', '0px']);
+    for (const row of group.rows) {
+      expect(Math.abs(row.edge - group.right)).toBeLessThanOrEqual(1);
+      expect(row.stroke).toBeLessThan(row.name);
+    }
+  }
+
+  await legend.evaluate(element => { element.style.width = '300px'; });
+  const top = (await groups.first().boundingBox())!;
+  const bottom = (await groups.last().boundingBox())!;
+  expect(top.x).toBeCloseTo(bottom.x);
+  expect(top.width).toBeCloseTo(bottom.width);
+  expect(bottom.y).toBeGreaterThanOrEqual(top.y + top.height);
+});
+
+test('тихая карточка показывает график при холодном кеше и сама получает точность', async ({ page }) => {
+  const { market, getMarketReads, makePrecisionAvailable } = await openMarket(page, false, 'pending');
+  const legend = market.getByRole('group', { name: 'Ценовые уровни' });
+  const lastPrice = legend.getByText('Последняя цена', { exact: true }).locator('..');
+  await expect(lastPrice).toContainText(/0,935\s/);
+  await expect(market.getByRole('button', { name: 'Действия графика' })).toBeEnabled();
+  const readsBeforeFollowUp = getMarketReads();
+  makePrecisionAvailable();
+
+  await expect(lastPrice).toContainText('0,9350', { timeout: 14_000 });
+  expect(getMarketReads()).toBe(readsBeforeFollowUp + 1);
+});
+
+test('карты трендов сохраняют пороги сетки и подписывают шкалы по фактическому диапазону', async ({ page }) => {
+  const { market } = await openMarket(page, false, 'available');
+  await market.getByText('Тренды и индикаторы', { exact: true }).click();
+  const trends = market.locator('.open-position-trends');
+  const cards = trends.locator('.timeframe-card');
+  const card = cards.filter({ has: page.getByRole('heading', { name: '1h', exact: true }) });
+  await expect(card).toHaveCount(1);
+  const strength = card.getByText('82/100', { exact: true });
+  await expect(strength).toBeVisible();
+  const strengthScale = card.locator('.open-position-indicator-scale').first();
+  const fill = strengthScale.locator('.open-position-scale-fill');
+  expect((await fill.boundingBox())!.width / (await strengthScale.boundingBox())!.width).toBeCloseTo(.82, 2);
+  expect((await strengthScale.boundingBox())!.y).toBeGreaterThan((await strength.boundingBox())!.y);
+
+  const rsi = card.locator('.open-position-trend-row').filter({ hasText: 'RSI (14)' });
+  await expect(rsi.locator('.open-position-scale-labels > span')).toHaveText(['0', '30', '70', '100']);
+  const volume = card.locator('.open-position-trend-row').filter({ hasText: 'Относительный объём' });
+  await expect(volume.locator('.open-position-scale-labels > span')).toHaveText(['0×', '1,00×', '3,00×']);
+  const atr = card.locator('.open-position-trend-row').filter({ hasText: 'ATR (14)' });
+  await expect(atr.locator('.open-position-atr-absolute')).toContainText('USDT');
+  expect((await atr.locator('dd').boundingBox())!.x).toBeGreaterThan((await atr.locator('dt').boundingBox())!.x);
+
+  for (const [width, columns] of [['26.9rem', 1], ['27rem', 2], ['51.9rem', 2], ['52rem', 4]] as const) {
+    await trends.evaluate((element, value) => { element.style.width = value; }, width);
+    await expect.poll(() => cards.evaluateAll(items => {
+      const tops = items.map(item => item.getBoundingClientRect().top);
+      return tops.filter(top => Math.abs(top - tops[0]!) < 1).length;
+    })).toBe(columns);
+  }
+
+  const heights = await cards.evaluateAll(items => items.map(item => item.getBoundingClientRect().height));
+  expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(10);
+  const axis = card.locator('.open-position-level-axis');
+  await expect(axis).toBeVisible();
+  const value = card.locator('.open-position-level-value').first();
+  const name = card.locator('.open-position-level-name').first();
+  const axisX = (await axis.boundingBox())!.x;
+  const valueRect = (await value.boundingBox())!;
+  expect(valueRect.x + valueRect.width).toBeLessThan(axisX);
+  expect((await name.boundingBox())!.x).toBeGreaterThan(axisX);
+});
 
 test('рыночные уровни переключаются вместе с интервалом, снимок и безубыток сохраняются', async ({ page }) => {
   const { market } = await openMarket(page);

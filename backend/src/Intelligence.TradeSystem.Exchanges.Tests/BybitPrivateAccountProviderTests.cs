@@ -84,7 +84,17 @@ public sealed class BybitPrivateAccountProviderTests
                 Category.Linear, null, null, "USDC", 200, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateSuccess(new BybitResponse<BybitPosition>
             {
-                List = [new BybitPosition { Symbol = "ETHUSDC", Quantity = 2m, Side = PositionSide.Sell }],
+                List =
+                [
+                    new BybitPosition
+                    {
+                        Symbol = "ETHUSDC",
+                        Quantity = 2m,
+                        Side = PositionSide.Sell,
+                        AveragePrice = 2_000m,
+                        SessionAveragePrice = 2_000.123456789m,
+                    },
+                ],
             }));
 
         var observation = await CreateProvider(trading)
@@ -101,6 +111,8 @@ public sealed class BybitPrivateAccountProviderTests
             {
                 second.Symbol.Should().Be("ETHUSDC");
                 second.SettlementAsset.Should().Be(SettlementAsset.From("USDC"));
+                second.AvgPrice.Should().Be(2_000m);
+                second.DisplayEntryPrice.Should().Be(2_000.123456789m);
             });
         trading.Verify(t => t.GetPositionsAsync(
             Category.Linear,
@@ -126,17 +138,28 @@ public sealed class BybitPrivateAccountProviderTests
         var trading = new Mock<IBybitRestClientApiTrading>();
         trading
             .Setup(t => t.GetPositionsAsync(
-                Category.Linear, "BTCUSDT", null, null, 200, null, It.IsAny<CancellationToken>()))
+                Category.Linear, "BTCPERP", null, null, 200, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateSuccess(new BybitResponse<BybitPosition>
             {
-                List = [new BybitPosition { Symbol = "BTCUSDT", Quantity = 1m, Side = PositionSide.Buy }],
+                List =
+                [
+                    new BybitPosition
+                    {
+                        Symbol = "BTCPERP",
+                        Quantity = 1m,
+                        Side = PositionSide.Buy,
+                        AveragePrice = 66_000m,
+                        SessionAveragePrice = 66_001m,
+                    },
+                ],
             }));
 
         var observation = await CreateProvider(trading)
-            .GetOpenPositionsAsync(MarketCategory.Linear, "BTCUSDT");
+            .GetOpenPositionsAsync(MarketCategory.Linear, "BTCPERP");
 
-        observation.Positions.Should().ContainSingle()
-            .Which.SettlementAsset.Should().BeNull();
+        var position = observation.Positions.Should().ContainSingle().Which;
+        position.SettlementAsset.Should().BeNull();
+        position.DisplayEntryPrice.Should().BeNull();
     }
 
     [Fact]

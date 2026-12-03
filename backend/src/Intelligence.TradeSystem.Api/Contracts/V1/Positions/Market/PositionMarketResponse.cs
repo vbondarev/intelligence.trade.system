@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Intelligence.TradeSystem.Api.Contracts.V1.ExchangeAccounts;
 
 namespace Intelligence.TradeSystem.Api.Contracts.V1.Positions.Market;
@@ -17,7 +18,10 @@ public sealed record PositionMarketResponse(
     PositionMarketTimeframeResponse H4,
     PositionMarketTimeframeResponse D1,
     PositionMarketSentimentResponse Sentiment,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? InstrumentPriceDecimals = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? InstrumentPricePrecisionPending = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastPriceText = null);
 
 public sealed record PositionMarketPriceResponse(
     decimal LastPrice,

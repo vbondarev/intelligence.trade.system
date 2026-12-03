@@ -50,7 +50,14 @@ internal static class ToDomainTypeMapperExtensions
             p.CreateTime.HasValue ? new DateTimeOffset(p.CreateTime.Value, TimeSpan.Zero) : null,
             p.UpdateTime.HasValue ? new DateTimeOffset(p.UpdateTime.Value, TimeSpan.Zero) : null,
             (int)p.PositionIdx,
-            settlementAsset);
+            settlementAsset)
+        {
+            DisplayEntryPrice = category == MarketCategory.Linear &&
+                                settlementAsset?.Value == "USDC" &&
+                                p.SessionAveragePrice is > 0m
+                ? p.SessionAveragePrice
+                : null,
+        };
 
     public static LongShortRatioEntry MapLongShortRatioEntry(
         this BybitLongShortRatio e, string symbol, MarketCategory category) =>

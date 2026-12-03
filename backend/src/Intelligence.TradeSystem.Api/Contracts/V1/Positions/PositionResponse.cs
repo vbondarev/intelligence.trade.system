@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Intelligence.TradeSystem.Api.Contracts.V1.Positions;
 
 /// <summary>Полное текущее состояние позиции без истории и аналитики.</summary>
@@ -29,4 +31,8 @@ public sealed record PositionResponse(
     string SettlementAsset)
 {
     public PositionMarketValuationResponse? MarketValuation { get; init; }
+
+    /// <summary>Точные десятичные строки для легенды графика открытой позиции.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PositionLegendPricesResponse? LegendPrices { get; init; }
 }

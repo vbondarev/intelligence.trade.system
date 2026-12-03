@@ -172,6 +172,46 @@ public sealed class PositionsControllerTests : IClassFixture<ApiWebApplicationFa
         foreign.Extensions["code"]!.ToString().Should().Be("resource_not_found");
     }
 
+    [Theory]
+    [InlineData(true, true, "usdcSessionAverage", "100.000000000000000123")]
+    [InlineData(true, false, "usdcSessionAverage", "100.000000000000000123")]
+    [InlineData(false, true, "usdcSessionAverageUnavailable", "100")]
+    [InlineData(false, false, "usdcSessionAverageUnavailable", null)]
+    public async Task Detail_preserves_usdc_session_price_digits_separately_from_the_calculation_input(
+        bool hasSessionPrice, bool hasAveragePrice, string entrySource, string? expectedEntry)
+    {
+        var userId = UserId.New();
+        var detail = CreateDetail();
+        detail = detail with
+        {
+            ListItem = detail.ListItem with { AverageEntryPrice = hasAveragePrice ? 100m : null },
+            DisplayEntryPrice = hasSessionPrice ? 100.000000000000000123m : null,
+            BreakEvenPrice = 101.000000000000000123m,
+            StopLoss = 0m,
+        };
+        var store = new Mock<IPositionReadStore>(MockBehavior.Strict);
+        store.Setup(x => x.GetByIdAsync(userId, detail.ListItem.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(detail);
+        var markPriceStore = new Mock<IMarketMarkPriceStore>(MockBehavior.Strict);
+        markPriceStore.Setup(x => x.GetAsync(
+                ExchangeId.Bybit,
+                MarketCategory.Linear,
+                It.IsAny<IReadOnlyCollection<InstrumentId>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        using var client = CreateClient(userId, store.Object, markPriceStore.Object);
+
+        using var response = await client.GetAsync($"/api/v1/positions/{detail.ListItem.Id.Value}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = (await response.Content.ReadFromJsonAsync<PositionResponse>(V1JsonSerializerOptions.Default))!;
+        body.AverageEntryPrice.Should().Be(detail.ListItem.AverageEntryPrice);
+        body.LegendPrices.Should().Be(new PositionLegendPricesResponse(
+            expectedEntry, entrySource, "101.000000000000000123", null, "130", "50"));
+        using var raw = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        raw.RootElement.GetProperty("legendPrices").GetProperty("entry").GetString().Should().Be(expectedEntry);
+    }
+
     [Fact]
     public async Task Detail_returns_current_state_without_history_or_analysis_fields()
     {

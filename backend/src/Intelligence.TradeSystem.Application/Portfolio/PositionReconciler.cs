@@ -412,7 +412,8 @@ public static class PositionReconciler
                     observed.TakeProfit,
                     observed.StopLoss,
                     observed.TrailingStop,
-                    PositionChangeCause.ExchangeObservation);
+                    PositionChangeCause.ExchangeObservation,
+                    displayEntryPrice: observed.DisplayEntryPrice);
                 if (change is not null)
                     changes.Add(change);
             }
@@ -434,7 +435,8 @@ public static class PositionReconciler
                     observed.UnrealizedPnl,
                     observed.TakeProfit,
                     observed.StopLoss,
-                    observed.TrailingStop);
+                    observed.TrailingStop,
+                    displayEntryPrice: observed.DisplayEntryPrice);
                 newPositions.Add(created);
                 changes.AddRange(created.Changes);
             }

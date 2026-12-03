@@ -457,7 +457,8 @@ internal sealed class RealtimeTestWorld
             source.UnrealizedPnl,
             source.TakeProfit,
             source.StopLoss,
-            source.TrailingStop);
+            source.TrailingStop,
+            source.DisplayEntryPrice);
 
     private void EnsureScope(UserId userId, ExchangeAccountId exchangeAccountId)
     {

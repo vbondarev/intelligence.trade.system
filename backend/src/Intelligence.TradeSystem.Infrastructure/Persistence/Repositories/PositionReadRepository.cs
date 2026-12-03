@@ -282,6 +282,7 @@ public sealed class PositionReadRepository(TradeSystemDbContext dbContext) : IPo
                     position.LastObservedAt,
                     position.ClosedAt,
                     position.MarketCategory,
+                    position.DisplayEntryPrice,
                     position.BreakEvenPrice,
                     position.TakeProfit,
                     position.StopLoss,
@@ -323,7 +324,10 @@ public sealed class PositionReadRepository(TradeSystemDbContext dbContext) : IPo
             row.BreakEvenPrice,
             row.TakeProfit,
             row.StopLoss,
-            row.TrailingStop);
+            row.TrailingStop)
+        {
+            DisplayEntryPrice = row.DisplayEntryPrice,
+        };
     }
 
     private static void EnsureUserId(UserId userId)

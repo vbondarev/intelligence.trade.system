@@ -43,6 +43,49 @@ public sealed class PositionReconcilerTests
     }
 
     [Fact]
+    public void Usdc_price_is_replaced_only_by_a_newer_accepted_observation()
+    {
+        var observed = CreateOpenPosition("BTCPERP", settlementAsset: "USDC") with
+        {
+            DisplayEntryPrice = 103.123456789m,
+        };
+        var original = OpenPositionsObservation.Complete(MarketCategory.Linear, null, T0, [observed]);
+        var created = Reconcile(AccountA, [], original, T0, StaleAfter)
+            .NewPositions.Should().ContainSingle().Which;
+
+        created.DisplayEntryPrice.Should().Be(103.123456789m);
+        created.AverageEntryPrice.Should().Be(100m);
+        var withoutPrice = observed with { DisplayEntryPrice = null };
+        var older = OpenPositionsObservation.Complete(MarketCategory.Linear, null, T0.AddSeconds(-1), [withoutPrice]);
+        Reconcile(AccountA, [created], older, T0, StaleAfter);
+        created.DisplayEntryPrice.Should().Be(103.123456789m);
+
+        var at = T0.AddSeconds(1);
+        var scoped = OpenPositionsObservation.Complete(
+            MarketCategory.Linear, "BTCPERP", at, [withoutPrice with { SettlementAsset = null }]);
+        var rejected = Reconcile(AccountA, [created], scoped, at, StaleAfter);
+        rejected.IsFullyReconciled.Should().BeFalse();
+        created.DisplayEntryPrice.Should().Be(103.123456789m);
+
+        // Полный снимок имеет подтверждённый актив расчёта и сбрасывает недоступную цену.
+        var full = OpenPositionsObservation.Complete(MarketCategory.Linear, null, at.AddSeconds(1), [withoutPrice]);
+        var accepted = Reconcile(AccountA, [created], full, at.AddSeconds(1), StaleAfter);
+        accepted.PositionsToPersist.Should().ContainSingle().Which.Should().BeSameAs(created);
+        accepted.Changes.Should().ContainSingle().Which.Kind.Should().Be(PositionChangeKind.Recovered);
+        created.DisplayEntryPrice.Should().BeNull();
+        created.AverageEntryPrice.Should().Be(100m);
+
+        var refreshAt = at.AddSeconds(2);
+        var refreshed = OpenPositionsObservation.Complete(MarketCategory.Linear, null, refreshAt, [observed]);
+        var refreshResult = Reconcile(AccountA, [created], refreshed, refreshAt, StaleAfter);
+        refreshResult.PositionsToPersist.Should().ContainSingle().Which.Should().BeSameAs(created);
+        refreshResult.Changes.Should().BeEmpty();
+        created.DisplayEntryPrice.Should().Be(103.123456789m);
+        created.Changes.Select(change => change.Kind).Should().Equal(
+            PositionChangeKind.New, PositionChangeKind.MarkedUnknown, PositionChangeKind.Recovered);
+    }
+
+    [Fact]
     public void Complete_Empty_Observation_Closes_Missing_Position_In_Scope()
     {
         var position = CreateTrackedPosition(AccountA);

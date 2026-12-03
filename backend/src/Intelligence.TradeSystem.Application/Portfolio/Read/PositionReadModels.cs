@@ -84,7 +84,10 @@ public sealed record PositionReadDetail(
     decimal? BreakEvenPrice,
     decimal? TakeProfit,
     decimal? StopLoss,
-    decimal? TrailingStop);
+    decimal? TrailingStop)
+{
+    public decimal? DisplayEntryPrice { get; init; }
+}
 
 /// <summary>
 /// Account-scoped read model последнего сохранённого снимка портфеля.

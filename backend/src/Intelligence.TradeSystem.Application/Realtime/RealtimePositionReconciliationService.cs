@@ -495,7 +495,8 @@ public sealed class RealtimePositionReconciliationService(
             observed.UnrealizedPnl,
             observed.TakeProfit,
             observed.StopLoss,
-            observed.TrailingStop);
+            observed.TrailingStop,
+            displayEntryPrice: observed.DisplayEntryPrice);
         var version = await positionRepository
             .SaveAsync(userId, created, expectedVersion: null, cancellationToken)
             .ConfigureAwait(false);
@@ -563,7 +564,8 @@ public sealed class RealtimePositionReconciliationService(
             observed.TakeProfit,
             observed.StopLoss,
             observed.TrailingStop,
-            PositionChangeCause.ExchangeObservation);
+            PositionChangeCause.ExchangeObservation,
+            displayEntryPrice: observed.DisplayEntryPrice);
         var version = await positionRepository
             .SaveAsync(userId, existing, versionedExisting.Version, cancellationToken)
             .ConfigureAwait(false);

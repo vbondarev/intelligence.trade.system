@@ -29,6 +29,8 @@ public static class StartupExtensions
         services.AddScoped<PositionMarketService>(
             serviceProvider => ActivatorUtilities.CreateInstance<PositionMarketService>(serviceProvider));
         services.AddScoped<PositionAssessmentService>();
+        services.AddScoped<IPositionAssessmentService>(
+            serviceProvider => serviceProvider.GetRequiredService<PositionAssessmentService>());
         services.AddSingleton<RecommendationPolicy>();
         services.AddSingleton<RecommendationStabilityPolicy>();
         services.AddScoped<IExchangeAccountService>(
