@@ -10,14 +10,15 @@ import { useAuth } from '../auth/authContext';
 import { resourceUnavailable, type ScreenReader } from '../realtime/autoUpdates';
 import { useAutoUpdates, useAutoUpdateState } from '../realtime/autoUpdatesContext';
 import { useRealtimeInvalidation } from '../realtime/useRealtimeInvalidation';
-import { SIDE_LABELS, formatAssetAmount, formatNumber, formatSignedAssetAmount, pnlClassName } from '../portfolio/portfolioFormatting';
+import { SIDE_LABELS, formatAssetAmount, formatNumber, formatSignedAssetAmount, formatTimestamp, pnlClassName } from '../portfolio/portfolioFormatting';
 import type { PositionsView } from '../portfolio/portfolioTypes';
 import type { ExchangeAccount } from '../connections/connectionTypes';
 import { OpenPositionActions, OpenPositionAssessment, OpenPositionSummary, OpenPositionTime } from './OpenPositionPreview';
 import { PositionChart, type PositionChartLayout } from './PositionChart';
 import { OpenPositionMarketChartControls } from './OpenPositionMarketChartControls';
 import { PositionChartData } from './PositionChartData';
-import { toChartCandles, toPriceLevels, type ChartCandle } from './positionChartAdapter';
+import { toChartCandles, toOpenPositionChartData, toPriceLevels, type ChartCandle } from './positionChartAdapter';
+import { openPositionMarketUnits } from './openPositionMarketUnits';
 import { PositionDetails } from './PositionDetails';
 import { PositionEvaluation } from './PositionEvaluation';
 import { OpenPositionMarketFacts, PositionMarketContext } from './PositionMarketContext';
@@ -440,14 +441,17 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const previewExchange = previewAccount?.id === positionValue?.exchangeAccountId && previewAccount?.exchange === 'bybit' ? 'Bybit' : null;
   const previewQuoteAsset = positionValue && openPositionQuoteAsset(positionValue, previewExchange);
   const openPreview = previewPresentation?.view === 'current' && positionValue?.trackingState !== 'closed';
+  const previewUnits = openPreview && positionValue ? openPositionMarketUnits(positionValue, previewExchange) : undefined;
   const calendarDay = useLocalCalendarDay(openPreview);
   const chartPresentation = openPreview ? 'open-preview' : undefined;
   const intervalLabels = openPreview ? OPEN_PREVIEW_INTERVAL_LABELS : CHART_INTERVAL_LABELS;
   const marketValue = currentMarket?.value ?? null;
   const candlesValue = currentCandles?.value ?? null;
-  const chartCandles = useMemo(
-    () => (candlesValue === null ? NO_CANDLES : toChartCandles(candlesValue.items)),
-    [candlesValue],
+  const { candles: chartCandles, volumes } = useMemo(
+    () => openPreview && candlesValue !== null
+      ? toOpenPositionChartData(candlesValue.items)
+      : { candles: candlesValue === null ? NO_CANDLES : toChartCandles(candlesValue.items), volumes: undefined },
+    [candlesValue, openPreview],
   );
   const levels = useMemo(
     () => toPriceLevels(positionValue, marketValue, interval, chartPresentation),
@@ -570,7 +574,7 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
     </>
   );
   const marketContext = marketValue !== null && (
-    <PositionMarketContext market={marketValue} heading={SectionHeading} presentation={chartPresentation} />
+    <PositionMarketContext market={marketValue} heading={SectionHeading} presentation={chartPresentation} units={previewUnits} />
   );
   const chartIntervals = (
     <div className="segmented" role="group" aria-label="Интервал графика">
@@ -599,6 +603,8 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
   const chart = (
     <PositionChart
       candles={chartCandles}
+      volumes={volumes}
+      priceUnit={previewUnits?.price}
       levels={levels}
       dataKey={candlesKey}
       label={`Свечной график ${symbol ?? 'позиции'}, интервал ${intervalLabels[interval]}`}
@@ -628,10 +634,15 @@ export function PositionContent({ id, interval, onIntervalChange, requests, rout
           <div>
             <SectionHeading id={chartTitleId} className="section-title">График позиции</SectionHeading>
             {symbol && <p className="open-position-chart-caption">{previewQuoteAsset ? `${symbol} · ${previewQuoteAsset}` : symbol}</p>}
+            {marketValue && (
+              <p className="open-position-chart-caption">
+                Снимок рынка: <time dateTime={marketValue.capturedAt}>{formatTimestamp(marketValue.capturedAt)}</time>
+              </p>
+            )}
           </div>
         )}
         intervals={chartIntervals}
-        facts={<>{marketStatus}<OpenPositionMarketFacts market={marketValue} /></>}
+        facts={<>{marketStatus}<OpenPositionMarketFacts market={marketValue} units={previewUnits} /></>}
         levelsAvailable={chartCandles.length > 0 && levels.length > 0}
         allLevels={allChartLevels}
         toggleLevels={() => chartLayout.current?.toggleLevels()}

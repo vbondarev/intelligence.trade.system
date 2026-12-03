@@ -14,10 +14,12 @@ import { emitRealtime } from '../test/realtimeTestDriver';
 // jsdom не реализует canvas, который нужен графику страницы позиции.
 vi.mock('lightweight-charts', () => ({
   CandlestickSeries: {},
+  HistogramSeries: {},
   ColorType: { Solid: 'solid' },
   LineStyle: { Solid: 0, Dashed: 2 },
   createChart: () => ({
     addSeries: () => ({ setData: () => {}, applyOptions: () => {}, createPriceLine: () => ({}), removePriceLine: () => {} }),
+    panes: () => [],
     timeScale: () => ({ fitContent: () => {}, getVisibleRange: () => null, getVisibleLogicalRange: () => null }),
     priceScale: () => ({ setAutoScale: () => {}, options: () => ({ autoScale: true }), getVisibleRange: () => null }),
     remove: () => {},
@@ -1264,10 +1266,10 @@ describe('HomePage position navigation', () => {
     expect(within(card).getByText('Bybit', { exact: true })).toBeVisible();
     expect(within(card).getByText(/Данные позиции/).querySelector('time')).toHaveAttribute('datetime', '2026-10-12T09:00:00Z');
     expect(within(card).getByText('−11 USDT')).toBeVisible();
-    const metrics = within(card).getByRole('region', { name: 'Цена и объём' });
-    expect(valueOf(metrics, 'Стоимость позиции')).toBe('432 USDT');
+    const metrics = within(card).getByRole('region', { name: /^Цена$/ });
+    expect(valueOf(within(card).getByRole('region', { name: 'Параметры позиции' }), 'Стоимость позиции')).toBe('432 USDT');
     expect(valueOf(metrics, 'Средняя цена входа')).toBe('—');
-    expect(valueOf(metrics, 'Mark · сохранённая')).toBe('0,958 USDT');
+    expect(valueOf(metrics, 'Mark')).toBe('0,958 USDT');
     expect(ticker).toHaveAccessibleName('BTCUSDT · 0,15 LONG');
 
     lost = true;

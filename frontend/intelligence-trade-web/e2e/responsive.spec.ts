@@ -85,13 +85,13 @@ test('контрольный кадр обзора XRPUSDT при 1707×842', as
   await ticker.click();
   const card = page.getByRole('region', { name: 'XRPUSDT', exact: true });
   await expect(card.getByText('SHORT', { exact: true })).toBeVisible();
-  const metrics = card.getByRole('region', { name: 'Цена и объём' });
+  const metrics = card.getByRole('region', { name: 'Цена', exact: true });
   await expect(card.getByText('−8,24 USDT')).toBeVisible();
-  await expect(metrics.getByText('163,2 USDT')).toBeVisible();
+  await expect(card.getByRole('region', { name: 'Параметры позиции' })).toContainText('163,2 USDT');
   await expect(metrics.getByText('0,9485 USDT', { exact: true })).toBeVisible();
   await expect(metrics.getByText('0,957 USDT', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Оценить позицию' })).toBeVisible();
-  await expect(card.getByRole('region', { name: 'Цена и объём' })).toBeVisible();
+  await expect(metrics).toBeVisible();
   await expect(card.getByRole('tab', { name: 'История' })).toHaveAttribute('aria-selected', 'false');
   await expect(page.getByRole('button', { name: 'Открытые 3' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Сводка' })).toContainText(/\$1\s248,57/);
@@ -705,7 +705,7 @@ for (const viewport of viewports) {
     const market = page.getByRole('tab', { name: 'Рынок' });
     const summary = page.getByRole('tab', { name: 'Сводка' });
     await expect(summary).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('region', { name: 'Цена и объём' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Цена', exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Уровни позиции' })).toBeVisible();
     const chart = page.getByRole('group', { name: /^Свечной график BTCUSDT/ });
     await expect(chart).not.toBeVisible();
@@ -725,7 +725,7 @@ for (const viewport of viewports) {
 
     await chart.focus();
     await expect(chart).toBeFocused();
-    const levels = page.getByRole('list', { name: 'Ценовые уровни' });
+    const levels = page.getByRole('group', { name: 'Ценовые уровни' });
     await expect(levels.getByText('Цена входа', { exact: true })).toBeVisible();
     await expect(page.getByRole('table', { name: /Свечи BTCUSDT/ })).toHaveCount(0);
 

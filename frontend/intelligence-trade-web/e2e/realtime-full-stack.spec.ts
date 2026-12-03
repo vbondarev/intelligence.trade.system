@@ -253,9 +253,9 @@ test('позиция обновляется через outbox и восстан�
     await updatedCard.click();
     await expect(page).toHaveURL(url.href);
     const preview = page.getByRole('region', { name: 'BTCUSDT', exact: true });
-    await preview.getByText('Размер, плечо и безубыток', { exact: true }).click();
-    const size = preview.locator('.open-position-summary').getByText('Размер', { exact: true }).locator('..').locator('dd');
-    await expect(size).toHaveText('2');
+    const size = preview.getByText('Параметры позиции', { exact: true }).locator('..')
+      .getByText('Размер', { exact: true }).locator('..').locator('dd');
+    await expect(size).toHaveText('2 BTC');
     const timelineName = /История позиции$/;
     const timeline = preview.getByRole('region', { name: timelineName });
     const timelineToggle = preview.getByRole('tab', { name: 'История' });
@@ -312,7 +312,7 @@ test('позиция обновляется через outbox и восстан�
     ), { timeout: 30000 }).toBe(true);
     await expect(recoveredTimelineItem).toBeVisible({ timeout: 30000 });
     await expect(timelineToggle).toHaveAttribute('aria-selected', 'true');
-    await expect(size).toHaveText('3', { timeout: 30000 });
+    await expect(size).toHaveText('3 BTC', { timeout: 30000 });
     expect(await page.evaluate(() => window.__realtimePageMarker)).toBe('position-document');
     expect(mutations).toEqual([]);
   } finally {

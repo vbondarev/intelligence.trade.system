@@ -26,10 +26,9 @@ test('пауза сохраняется при переходе к позици�
   await expect(resume).toBeVisible();
   const card = page.getByRole('region', { name: 'BTCUSDT', exact: true });
   await expect(card.getByRole('heading', { name: 'BTCUSDT' })).toBeVisible();
-  await card.getByText('Размер, плечо и безубыток', { exact: true }).click();
-  const sizeValue = card.locator('.open-position-summary')
+  const sizeValue = card.getByText('Параметры позиции', { exact: true }).locator('..')
     .getByText('Размер', { exact: true }).locator('..').locator('dd');
-  await expect(sizeValue).toHaveText('0,15');
+  await expect(sizeValue).toHaveText('0,15 BTC');
   const market = card.getByRole('tab', { name: 'Рынок' });
   await market.click();
   await expect(card.getByRole('button', { name: 'Действия графика' })).toBeEnabled();
@@ -55,13 +54,13 @@ test('пауза сохраняется при переходе к позици�
   await resume.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByText('Не удалось возобновить автообновление. Повторите попытку.')).toBeVisible();
-  await expect(sizeValue).toHaveText('0,15');
+  await expect(sizeValue).toHaveText('0,15 BTC');
   await expect(resume).toBeFocused();
 
   failDetail = false;
   await page.keyboard.press('Enter');
   await expect(pause).toBeFocused();
-  await expect(sizeValue).toHaveText('2');
+  await expect(sizeValue).toHaveText('2 BTC');
   await market.click();
   await expect(candles).toBeVisible();
   await expect(card.getByRole('button', { name: 'Действия графика' })).toBeEnabled();

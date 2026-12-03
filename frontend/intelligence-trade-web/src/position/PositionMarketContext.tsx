@@ -1,5 +1,9 @@
 import { useId } from 'react';
-import { MISSING_VALUE, formatTimestamp } from '../portfolio/portfolioFormatting';
+import { formatNumber, formatTimestamp } from '../portfolio/portfolioFormatting';
+import { OpenPositionAmount } from './OpenPositionAmount';
+import { Indicator, OpenPositionTrends } from './OpenPositionTrends';
+import { OpenPositionDerivatives } from './OpenPositionDerivatives';
+import type { OpenPositionMarketUnits } from './openPositionMarketUnits';
 import {
   MARKET_REGIME_LABELS,
   MARKET_TREND_LABELS,
@@ -14,27 +18,12 @@ import {
 } from './positionFormatting';
 import type { MarketTimeframe, PositionMarket } from './positionTypes';
 
-const TIMEFRAMES: readonly { key: 'm15' | 'h1' | 'h4' | 'd1'; label: string }[] = [
+const TIMEFRAMES = [
   { key: 'm15', label: '15m' },
   { key: 'h1', label: '1h' },
   { key: 'h4', label: '4h' },
   { key: 'd1', label: '1d' },
-];
-
-/** Показатель с признаками надёжности backend: ненадёжное или резервное значение помечается. */
-function Indicator({ value, reliable, fallback = false }: { value: string; reliable: boolean; fallback?: boolean }) {
-  if (value === MISSING_VALUE) {
-    return <>{value}</>;
-  }
-
-  return (
-    <>
-      {value}
-      {!reliable && <span className="indicator-flag"> (ненадёжно)</span>}
-      {reliable && fallback && <span className="indicator-flag"> (резервный расчёт)</span>}
-    </>
-  );
-}
+] as const;
 
 function TimeframeCard({ label, timeframe }: { label: string; timeframe: MarketTimeframe }) {
   return (
@@ -90,36 +79,35 @@ function TimeframeCard({ label, timeframe }: { label: string; timeframe: MarketT
   );
 }
 
-export function OpenPositionMarketFacts({ market }: { market: PositionMarket | null }) {
+function signClass(value: number | undefined): string | undefined {
+  return value === undefined ? undefined : value > 0 ? 'value-positive' : value < 0 ? 'value-negative' : undefined;
+}
+
+export function OpenPositionMarketFacts({ market, units }: { market: PositionMarket | null; units?: OpenPositionMarketUnits }) {
   const price = market?.price;
   const change = price?.price24hChangePct;
   const funding = market?.derivatives.fundingRate;
   const nextFundingTime = market?.derivatives.nextFundingTime;
   return (
     <div className="open-position-market-facts">
-      {market && (
-        <p className="muted market-captured">
-          Снимок рынка: <time dateTime={market.capturedAt}>{formatTimestamp(market.capturedAt)}</time>
-        </p>
-      )}
       <dl className="overview-preview-metrics">
-        {price && change !== undefined && (
-          <>
-            <div className="metric">
-              <dt>Последняя цена</dt>
-              <dd>{formatPrice(price.lastPrice)}</dd>
-            </div>
-            <div className="metric">
-              <dt>Изменение за 24 ч</dt>
-              <dd className={change > 0 ? 'value-positive' : change < 0 ? 'value-negative' : undefined}>
-                {formatSignedFraction(change)}
-              </dd>
-            </div>
-          </>
-        )}
-        <div className="metric">
+        <div className="metric market-fact-price">
+          <dt>Последняя цена</dt>
+          <dd>{price ? <OpenPositionAmount value={formatPrice(price.lastPrice)} unit={units?.price} /> : 'Нет данных'}</dd>
+        </div>
+        <div className="metric market-fact-change">
+          <dt>Изменение за 24 ч</dt>
+          <dd className={signClass(change)}>{change === undefined ? 'Нет данных' : formatSignedFraction(change)}</dd>
+          {price && <dd className="market-fact-secondary">Диапазон: {formatPrice(price.low24h)} – {formatPrice(price.high24h)}</dd>}
+        </div>
+        <div className="metric market-fact-volume">
+          <dt>Объём за 24 ч</dt>
+          <dd>{price ? <OpenPositionAmount value={formatNumber(price.volume24h)} unit={units?.volume} /> : 'Нет данных'}</dd>
+          {price && <dd className="market-fact-secondary">Оборот: <OpenPositionAmount value={formatNumber(price.turnover24h)} unit={units?.turnover} /></dd>}
+        </div>
+        <div className="metric market-fact-funding">
           <dt>Funding Rate</dt>
-          <dd>{funding === undefined ? 'Нет данных' : funding === 0 ? '0,0000 %' : formatFundingRate(funding)}</dd>
+          <dd className={signClass(funding)}>{funding === undefined ? 'Нет данных' : funding === 0 ? '0,0000 %' : formatFundingRate(funding)}</dd>
           {nextFundingTime && (
             <dd className="muted open-position-next-funding">
               Следующее начисление: <time dateTime={nextFundingTime}>{formatTimestamp(nextFundingTime)}</time>
@@ -135,10 +123,11 @@ export function OpenPositionMarketFacts({ market }: { market: PositionMarket | n
  * Публичный рыночный контекст инструмента. Показатели рассчитаны backend и отображаются как
  * есть; момент снимка `capturedAt` не связан с моментом оценки позиции.
  */
-export function PositionMarketContext({ market, heading: Heading = 'h2', presentation }: {
+export function PositionMarketContext({ market, heading: Heading = 'h2', presentation, units }: {
   market: PositionMarket;
   heading?: 'h2' | 'h3';
   presentation?: 'open-preview';
+  units?: OpenPositionMarketUnits;
 }) {
   const titleId = useId();
   const openPreview = presentation === 'open-preview';
@@ -264,16 +253,11 @@ export function PositionMarketContext({ market, heading: Heading = 'h2', present
         {title}
         <details className="open-position-disclosure">
           <summary>Тренды и индикаторы</summary>
-          <dl className="overview-preview-metrics">{priceRange}</dl>
-          {trends}
-          <dl className="value-rows">{additionalLevels}</dl>
+          <OpenPositionTrends priceUnit={units?.price} lastPrice={price.lastPrice} timeframes={TIMEFRAMES.map(({ key, label }) => ({ label, timeframe: market[key] }))} />
         </details>
         <details className="open-position-disclosure">
           <summary>Деривативы и стакан</summary>
-          <dl className="value-rows">
-            {derivativeMetrics}
-            {extraMetrics}
-          </dl>
+          <OpenPositionDerivatives market={market} units={units} />
         </details>
       </section>
     );

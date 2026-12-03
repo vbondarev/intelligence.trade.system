@@ -3,11 +3,12 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createChart, type AutoscaleInfoProvider, type CandlestickSeriesPartialOptions, type UTCTimestamp } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PositionChart, type PositionChartLayout } from './PositionChart';
-import type { PriceLevel } from './positionChartAdapter';
+import type { ChartVolume, PriceLevel } from './positionChartAdapter';
 
 vi.mock('lightweight-charts', () => ({
   ColorType: { Solid: 'solid' },
   CandlestickSeries: {},
+  HistogramSeries: {},
   LineStyle: { Solid: 0, Dashed: 2 },
   createChart: vi.fn(),
 }));
@@ -57,14 +58,16 @@ function chartFixture() {
     createPriceLine: vi.fn(() => ({})),
     removePriceLine: vi.fn(),
   };
+  const volume = { setData: vi.fn() };
   const chart = {
-    addSeries: () => series,
+    addSeries: vi.fn((_series: unknown, _options: unknown, pane?: number) => pane === 1 ? volume : series),
+    panes: () => [{}, { setStretchFactor: vi.fn() }],
     timeScale: () => time,
     priceScale: () => price,
     remove: vi.fn(),
   };
   vi.mocked(createChart).mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
-  return { time, price, series, move: (next: Range) => { range = next; } };
+  return { chart, time, price, series, volume, move: (next: Range) => { range = next; } };
 }
 
 function pointer(target: Element | Window, type: string, id: number) {
@@ -133,15 +136,41 @@ describe('PositionChart', () => {
     ];
     const { rerender } = render(<PositionChart candles={candles} levels={previewLevels} dataKey="btc:1h" label="График позиции" />);
     expect(series.applyOptions).not.toHaveBeenCalledWith(expect.objectContaining({ priceLineVisible: false }));
-    expect(screen.queryByRole('list', { name: 'Ценовые уровни' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Ценовые уровни' })).not.toBeInTheDocument();
 
     rerender(<PositionChart candles={candles} levels={previewLevels} dataKey="btc:1h" label="График позиции" presentation="open-preview" />);
     expect(series.applyOptions).toHaveBeenCalledWith({ priceLineVisible: false, lastValueVisible: false });
     expect(series.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'Последняя цена', price: 105, axisLabelVisible: true }));
-    const legend = screen.getByRole('list', { name: 'Ценовые уровни' });
+    const legend = screen.getByRole('group', { name: 'Ценовые уровни' });
     expect(within(legend).getAllByRole('listitem')).toHaveLength(2);
     expect(within(legend).getByText('Цена входа')).toBeVisible();
     expect(within(legend).getByText('Последняя цена')).toBeVisible();
+    expect(within(legend).getByRole('heading', { name: 'Уровни позиции' })).toBeVisible();
+    expect(within(legend).getByRole('heading', { name: 'Уровни рынка' })).toBeVisible();
+    expect(within(legend).getByText('Последняя цена').previousElementSibling).toHaveStyle({ borderTopStyle: 'dashed' });
+    expect(within(legend).getByText('Цена входа').previousElementSibling).toHaveStyle({ borderTopStyle: 'solid' });
+  });
+
+  it('применяет свечи и объём одной выборки в двух рядах и очищает их одновременно', () => {
+    const { chart, series, volume } = chartFixture();
+    const bars = candles.map(({ time }, index) => ({ time, value: index * 100 }));
+    const graph = (key: string, prices: typeof candles, volumes: ChartVolume[]) => (
+      <PositionChart candles={prices} volumes={volumes} levels={levels} dataKey={key} label="График позиции" presentation="open-preview" />
+    );
+    const { rerender, unmount } = render(graph('btc:1h', candles, bars));
+    expect(chart.addSeries).toHaveBeenCalledWith(expect.anything(), expect.anything(), 1);
+    expect(series.setData).toHaveBeenLastCalledWith(candles);
+    expect(volume.setData).toHaveBeenLastCalledWith(bars);
+    expect(volume.setData.mock.calls.at(-1)?.[0].map(({ time }: ChartVolume) => time)).toEqual(candles.map(({ time }) => time));
+    rerender(graph('btc:4h', [], []));
+    expect(series.setData).toHaveBeenLastCalledWith([]);
+    expect(volume.setData).toHaveBeenLastCalledWith([]);
+    const updated = bars.slice(2).map((bar) => ({ ...bar, value: bar.value + 1 }));
+    rerender(graph('btc:4h', candles.slice(2), updated));
+    expect(series.setData).toHaveBeenLastCalledWith(candles.slice(2));
+    expect(volume.setData).toHaveBeenLastCalledWith(updated);
+    unmount();
+    expect(chart.remove).toHaveBeenCalledTimes(1);
   });
 
   it('сохраняет фокус графика и убирает отдельную справку во встроенной карточке', () => {

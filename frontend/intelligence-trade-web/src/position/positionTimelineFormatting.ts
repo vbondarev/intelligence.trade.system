@@ -29,6 +29,7 @@ export const TIMELINE_FILTER_LABELS: Record<PositionTimelineItemType, string> = 
 
 const DAY_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 const TIME_FORMAT = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const FIELD_NAMES = new Intl.ListFormat('ru-RU');
 
 interface TimelineDay {
   key: string;
@@ -134,10 +135,10 @@ export function timelineItemKey(item: PositionTimelineItem): string {
 }
 
 /** Краткий результат события для свёрнутой карточки. */
-export function timelineItemSummary(item: PositionTimelineItem): string {
+export function timelineItemSummary(item: PositionTimelineItem, presentation?: 'open-preview'): string {
   switch (item.type) {
     case 'positionChange':
-      return positionChangeSummary(item.positionChange);
+      return positionChangeSummary(item.positionChange, presentation);
     case 'evaluation':
       return `Данные: ${DATA_QUALITY_LABELS[item.evaluation.dataQuality.overall].toLowerCase()}. ${
         RISK_DECISION_LABELS[item.evaluation.portfolioRiskDecision]
@@ -149,10 +150,22 @@ export function timelineItemSummary(item: PositionTimelineItem): string {
 
 // Изменение размера показывается только при сохранённом прежнем состоянии: без него
 // исходный размер не восстанавливается.
-function positionChangeSummary(change: PositionTimelinePositionChange): string {
+function positionChangeSummary(change: PositionTimelinePositionChange, presentation?: 'open-preview'): string {
   const label = CHANGE_KIND_LABELS[change.kind];
   if ((change.kind === 'increased' || change.kind === 'reduced') && change.before !== null) {
-    return `${label}: ${formatNumber(change.before.size)} → ${formatNumber(change.after.size)}`;
+    const size = `${label}: ${formatNumber(change.before.size)} → ${formatNumber(change.after.size)}`;
+    if (presentation !== 'open-preview') return size;
+    const levels = changedSnapshotFields(change.before, change.after)
+      .filter(([field]) => field === 'stopLoss' || field === 'takeProfit')
+      .map(([, name]) => name);
+    return levels.length > 0 ? `${size}. Изменены уровни: ${FIELD_NAMES.format(levels)}` : size;
+  }
+  if (presentation === 'open-preview' && change.kind === 'updated' && change.before !== null) {
+    const fields = changedSnapshotFields(change.before, change.after).map(([, name]) => name);
+    if (fields.length > 0) {
+      const names = FIELD_NAMES.format(fields);
+      return `${label}: ${names}`;
+    }
   }
 
   return label;
@@ -175,13 +188,16 @@ export function snapshotChanges(
   after: PositionTimelinePositionSnapshot,
   settlementAsset: string,
 ) {
-  return SNAPSHOT_FIELDS
-    .filter(([field]) => before[field] !== after[field])
+  return changedSnapshotFields(before, after)
     .map(([field, label, format]) => ({
       label,
       before: format(before[field], settlementAsset),
       after: format(after[field], settlementAsset),
     }));
+}
+
+function changedSnapshotFields(before: PositionTimelinePositionSnapshot, after: PositionTimelinePositionSnapshot) {
+  return SNAPSHOT_FIELDS.filter(([field]) => before[field] !== after[field]);
 }
 
 function signOf(value: number | null): 'positive' | 'negative' | null {

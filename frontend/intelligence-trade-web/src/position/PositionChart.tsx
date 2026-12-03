@@ -2,6 +2,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent
 import {
   CandlestickSeries,
   ColorType,
+  HistogramSeries,
   LineStyle,
   createChart,
   type AutoscaleInfoProvider,
@@ -10,11 +11,13 @@ import {
   type LogicalRange,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import type { ChartCandle, PriceLevel } from './positionChartAdapter';
+import { isMarketPriceLevel, type ChartCandle, type ChartVolume, type PriceLevel } from './positionChartAdapter';
 import { chartPriceScale, formatChartPrice } from './chartPriceFormat';
 
 interface PositionChartProps {
   candles: readonly ChartCandle[];
+  volumes?: readonly ChartVolume[];
+  priceUnit?: string | null;
   levels: readonly PriceLevel[];
   /** Позиция и интервал: при смене набора свечей масштаб подгоняется под новые данные. */
   dataKey: string;
@@ -103,11 +106,12 @@ function viewDescription(view: ChartView | null) {
  * компонента и удаляется при unmount; данные и price lines обновляются без пересоздания chart.
  * Размер следует за контейнером через встроенный `ResizeObserver` (`autoSize`).
  */
-export function PositionChart({ candles, levels, dataKey, label, presentation, layout, onLevelsModeChange }: PositionChartProps) {
+export function PositionChart({ candles, volumes, priceUnit, levels, dataKey, label, presentation, layout, onLevelsModeChange }: PositionChartProps) {
   const openPreview = presentation === 'open-preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const priceBase = useRef(100);
   const [view, setView] = useState<ChartView | null>(null);
   const allLevels = useRef(false);
@@ -212,6 +216,14 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
       wickDownColor: COLORS.down,
       borderVisible: false,
     });
+    if (openPreview) {
+      volumeRef.current = chart.addSeries(HistogramSeries, {
+        priceFormat: { type: 'volume' },
+        lastValueVisible: false,
+        priceLineVisible: false,
+      }, 1);
+      chart.panes()[1]?.setStretchFactor(.24);
+    }
 
     let frame = 0;
     let gestureFrame = 0;
@@ -297,6 +309,8 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
       const bounds = container.getBoundingClientRect();
       if (event.clientY < bounds.top || event.clientY >= bounds.bottom - chart.timeScale().height()) return null;
       if (event.clientX < bounds.left || event.clientX >= bounds.right) return null;
+      if (openPreview && event.clientX >= bounds.right - chart.priceScale('right').width() &&
+        event.clientY >= bounds.top + chart.paneSize(0).height) return null;
       return event.clientX >= bounds.right - chart.priceScale('right').width() ? 'price' : 'plot';
     }
     function wheel(event: WheelEvent) {
@@ -352,6 +366,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
       window.removeEventListener('pointerup', pointerUp, true);
       window.removeEventListener('pointercancel', pointerCancel, true);
       seriesRef.current = null;
+      volumeRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
@@ -419,6 +434,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
     revision.current += 1;
     candleCount.current = candles.length;
     series.setData([...candles]);
+    volumeRef.current?.setData(volumes ? [...volumes] : []);
     if (!sameKey) {
       allLevels.current = false;
       manualTime.current = false;
@@ -445,7 +461,7 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
       });
       return () => cancelAnimationFrame(reset);
     }
-  }, [candles, dataKey, onLevelsModeChange]);
+  }, [candles, volumes, dataKey, onLevelsModeChange, openPreview]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -553,15 +569,28 @@ export function PositionChart({ candles, levels, dataKey, label, presentation, l
       <div ref={containerRef} className="position-chart" role="group" aria-label={label}
         tabIndex={openPreview ? 0 : undefined} onKeyDown={openPreview ? handleChartKeys : undefined} />
       {openPreview && levels.length > 0 && (
-        <ul className="position-chart-levels" role="list" aria-label="Ценовые уровни">
-          {levels.map(({ kind, title, price, color }) => (
-            <li key={kind}>
-              <span className="position-chart-level-color" style={{ backgroundColor: color }} aria-hidden="true" />
-              <span>{title}</span>
-              <strong>{formatChartPrice(price)}</strong>
-            </li>
-          ))}
-        </ul>
+        <div className="open-position-chart-legend" role="group" aria-label="Ценовые уровни">
+          <div className="open-position-chart-legend-groups">
+            {[false, true].map((market) => {
+              const group = levels.filter((level) => isMarketPriceLevel(level) === market);
+              if (group.length === 0) return null;
+              return (
+                <section key={String(market)}>
+                  <h4>{market ? 'Уровни рынка' : 'Уровни позиции'}</h4>
+                  <ul className="position-chart-levels" role="list">
+                    {group.map(({ kind, title, price, color, dashed }) => (
+                      <li key={kind}>
+                        <span className="open-position-legend-line" style={{ borderColor: color, borderTopStyle: dashed ? 'dashed' : 'solid' }} aria-hidden="true" />
+                        <span>{title}</span>
+                        <strong>{formatChartPrice(price)}{priceUnit && <> <span className="open-position-unit">{priceUnit}</span></>}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        </div>
       )}
       <p className="muted chart-attribution">
         <a href="https://www.tradingview.com/">Графики TradingView</a>{' '}

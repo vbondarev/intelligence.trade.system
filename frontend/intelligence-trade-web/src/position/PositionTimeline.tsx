@@ -443,6 +443,8 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
   const canShowMore =
     hasLoaded && state.hasMore && state.nextCursor !== null && pending === null && error === null;
   const allTypesSelected = selectedTypes.length === TIMELINE_ITEM_TYPES.length;
+  const isEmpty = hasLoaded && items.length === 0 && pending === null && error === null;
+  const filteredEmpty = inTab && isEmpty && !allTypesSelected;
   const retry =
     error === null
       ? null
@@ -472,7 +474,7 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
 
   return (
     <section className={inTab ? 'panel position-timeline position-timeline-preview' : 'panel position-timeline'} aria-labelledby={titleId}>
-      <p className="screen-reader-only" role="status" aria-atomic="true">{manualLoadStatus}</p>
+      {!inTab && <p className="screen-reader-only" role="status" aria-atomic="true">{manualLoadStatus}</p>}
       <header className="position-timeline-header">
         <Heading id={titleId} className="section-title">
           {inTab ? 'История позиции' : <button
@@ -533,7 +535,12 @@ export function PositionTimeline({ positionId, settlementAsset, onLogin, capture
           />
         )}
 
-        {hasLoaded && items.length === 0 && pending === null && error === null && (
+        {inTab && (
+          <p className={filteredEmpty ? 'muted position-timeline-empty' : 'screen-reader-only'} role="status" aria-atomic="true">
+            {filteredEmpty ? 'Событий выбранных типов нет.' : manualLoadStatus}
+          </p>
+        )}
+        {isEmpty && !filteredEmpty && (
           <p className="muted position-timeline-empty">
             {allTypesSelected ? 'В истории позиции пока нет событий.' : 'Событий выбранных типов нет.'}
           </p>

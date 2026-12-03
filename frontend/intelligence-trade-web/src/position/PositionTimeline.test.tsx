@@ -8,15 +8,18 @@ import { jsonResponse, mockFetch, type RecordedRequest, type RouteHandler } from
 import {
   CLOSED_POSITION_CHANGE,
   INCREASED_POSITION_CHANGE,
+  NEW_POSITION_CHANGE,
   POSITION_ID,
   TIMELINE_EVALUATION,
   TIMELINE_RECOMMENDATION,
   continuationTimelinePage,
   emptyTimelinePage,
   firstTimelinePage,
+  positionChangeItem,
   timelinePageFixture,
   timelineEvaluationItem,
   timelineRecommendationItem,
+  timelineSnapshotFixture,
 } from '../test/positionFixtures';
 import { PositionTimeline } from './PositionTimeline';
 import { emitRealtime } from '../test/realtimeTestDriver';
@@ -271,6 +274,9 @@ describe('PositionTimeline in the overview tab', () => {
     show(true, { id: 'unrelated-assessment', evaluatedAt: TIMELINE_RECOMMENDATION.occurredAt });
     const article = (await findEvents(1))[0]!;
     await user.click(within(article).getByRole('button'));
+    const panel = article.querySelector('.position-timeline-body')!;
+    expect(panel.firstElementChild).toHaveTextContent('Причины');
+    expect(within(article).getByText('Связанная оценка').parentElement).toBe(panel.querySelector('dl > div:first-child'));
     expect(within(article).getByText('Время связанной оценки недоступно')).toBeVisible();
     expect(requestUrls(requests)).toEqual([BASE]);
 
@@ -284,6 +290,89 @@ describe('PositionTimeline in the overview tab', () => {
     expect(article.querySelector(`time[datetime="${assessmentTime}"]`)).toBeVisible();
     expect(within(article).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
     expect(requestUrls(requests)).toEqual([BASE, MORE_URL]);
+  });
+
+  it('называет изменённые Stop Loss / Take Profit и ставит таблицу перед объяснением', async () => {
+    const before = timelineSnapshotFixture({ stopLoss: 55_000, takeProfit: 65_000 });
+    const updated = positionChangeItem('2026-10-12T09:00:00Z', {
+      sequence: 22, kind: 'updated', before, after: { ...before, stopLoss: 56_000, takeProfit: 66_000 },
+    });
+    const { show } = renderTimelineTab({ [BASE]: page(timelinePageFixture([updated])) });
+    show(true);
+    const [article] = await findEvents(1);
+    const trigger = within(article!).getByRole('button', { name: /Take Profit и Stop Loss.*Изменение позиции/ });
+    expect(trigger.querySelector('time')).toHaveAttribute('datetime', updated.occurredAt);
+    await userEvent.click(trigger);
+    const body = article!.querySelector('.position-timeline-body')!;
+    const table = within(article!).getByRole('table', { name: 'Изменившиеся параметры позиции' });
+    expect(body.firstElementChild).toBe(table);
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(within(table).getByRole('row', { name: /Stop Loss/ })).toHaveTextContent(/55\s000.*56\s000/);
+    expect(within(table).getByRole('row', { name: /Take Profit/ })).toHaveTextContent(/65\s000.*66\s000/);
+    expect(within(article!).getByText('Причина')).toBeVisible();
+    expect(body.lastElementChild).toHaveTextContent('не является подтверждённым ордером');
+  });
+
+  it('показывает первое сохранённое состояние и «После» при утрате before', async () => {
+    const updated = positionChangeItem('2026-10-12T09:00:00Z', { sequence: 12, kind: 'updated', before: null });
+    const { show } = renderTimelineTab({ [BASE]: page(timelinePageFixture([updated, NEW_POSITION_CHANGE])) });
+    show(true);
+    const [latest, first] = await findEvents(2);
+    await userEvent.click(within(first!).getByRole('button', { name: /Позиция обнаружена/ }));
+    expect(within(first!).getByRole('heading', { name: 'Первое сохранённое состояние' })).toBeVisible();
+    await userEvent.click(within(latest!).getByRole('button', { name: /Позиция обновлена/ }));
+    expect(within(latest!).getByRole('heading', { name: 'После' })).toBeVisible();
+    expect(within(latest!).getByText('Предыдущее состояние не сохранено.')).toBeVisible();
+    expect(within(latest!).queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('показывает итог оценки и ограничения риска перед рынком и сохранённой версией', async () => {
+    const original = timelineEvaluationItem('2026-10-12T09:00:00Z');
+    if (original.type !== 'evaluation') throw new Error('Ожидался fixture оценки');
+    const risk = {
+      ...original, evaluation: {
+        ...original.evaluation, portfolioRiskDecision: 'blocked' as const, isLegacy: true,
+        dataQuality: { ...original.evaluation.dataQuality, market: 'partial' as const, safetyState: 'blocked' as const },
+      },
+    };
+    const { show } = renderTimelineTab({ [BASE]: page(timelinePageFixture([risk])) });
+    show(true);
+    const [event] = await findEvents(1);
+    await userEvent.click(within(event!).getByRole('button'));
+    const state = within(event!).getByRole('list', { name: 'Качество входных данных исторической оценки' });
+    const details = within(state).getAllByRole('listitem');
+    expect(details[0]).toHaveTextContent(/^Итог:/);
+    expect(details[1]).toHaveTextContent(/^Безопасность:/);
+    expect(details[2]).toHaveClass('data-state-warning');
+    expect(details[3]).toHaveTextContent(/^Рынок:/);
+    expect(details[4]).toHaveTextContent(/^Портфель:/);
+    expect(within(event!).getByText('Действительна до').nextElementSibling?.querySelector('time'))
+      .toHaveAttribute('datetime', risk.evaluation.validUntil);
+    expect(within(event!).getByText('Оценка сохранена в устаревшем формате')).toBeVisible();
+    expect(within(event!).queryByText(/утратила временную валидность/)).not.toBeInTheDocument();
+  });
+
+  it('повторно объявляет пустой фильтр через одну живую область, не смещая фокус', async () => {
+    const { show, requests } = renderTimelineTab({
+      [BASE]: page(timelinePageFixture([TIMELINE_EVALUATION], FIRST_CURSOR)),
+      [WITHOUT_POSITION_CHANGES_URL]: page(emptyTimelinePage()),
+    });
+    show(true);
+    await findEvents(1);
+    const user = userEvent.setup();
+    const option = filter('Изменения позиции');
+    const status = screen.getByRole('status');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.click(option);
+      await waitFor(() => expect(status).toHaveTextContent('Событий выбранных типов нет.'));
+      expect(screen.getAllByRole('status')).toEqual([status]);
+      expect(status).toBeVisible();
+      expect(option).toHaveFocus();
+      await user.click(option);
+      await findEvents(1);
+      expect(status).toBeEmptyDOMElement();
+    }
+    expect(requestUrls(requests)).toEqual([BASE, WITHOUT_POSITION_CHANGES_URL, BASE, WITHOUT_POSITION_CHANGES_URL, BASE]);
   });
 });
 
