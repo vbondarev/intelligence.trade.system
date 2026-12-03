@@ -286,7 +286,7 @@ public sealed class PositionEvaluationServiceTests
     [Fact]
     public async Task Display_entry_price_does_not_change_evaluation_input_or_result()
     {
-        var original = CreateHarness();
+        var original = CreateHarness(symbol: "BTCPERP", settlementAsset: "USDC");
         var changedPosition = Position.Restore(
             original.Position.Id,
             original.Position.ExchangePositionKey,
@@ -324,12 +324,13 @@ public sealed class PositionEvaluationServiceTests
 
         Assert.Equal(PositionEvaluationOutcome.Succeeded, before.Outcome);
         Assert.Equal(before.Outcome, after.Outcome);
-        Assert.Equal(original.Position.AverageEntryPrice, changedPosition.AverageEntryPrice);
-        Assert.Equal(original.Position.UnrealizedPnl, changedPosition.UnrealizedPnl);
-        Assert.Equal(100.123456789m, changedPosition.DisplayEntryPrice);
-        Assert.Equal(original.Market.Calls, variant.Market.Calls);
-        Assert.Same(original.Market.Snapshot, variant.Market.Snapshot);
-        Assert.Same(original.Portfolios.Value, variant.Portfolios.Value);
+        var inputBefore = Assert.Single(original.AssessmentService.Inputs);
+        var inputAfter = Assert.Single(variant.AssessmentService.Inputs);
+        Assert.Null(inputBefore.Position.DisplayEntryPrice);
+        Assert.Equal(100.123456789m, inputAfter.Position.DisplayEntryPrice);
+        inputAfter.Should().BeEquivalentTo(
+            inputBefore,
+            options => options.Excluding(input => input.Position.DisplayEntryPrice));
         var baseline = before.Snapshot!;
         var revised = after.Snapshot!;
         Assert.Equal(baseline.Assessment.InputVersions, revised.Assessment.InputVersions);
@@ -605,12 +606,15 @@ public sealed class PositionEvaluationServiceTests
             token => Assert.Equal(cancellation.Token, token));
     }
 
-    private static TestHarness CreateHarness(DateTimeOffset? asOf = null)
+    private static TestHarness CreateHarness(
+        DateTimeOffset? asOf = null,
+        string symbol = "BTCUSDT",
+        string settlementAsset = "USDT")
     {
         var userId = UserId.New();
         var account = CreateAccount(userId);
-        var position = CreatePosition(account.Id);
-        var market = CreateMarketSnapshot(T0.AddMinutes(2));
+        var position = CreatePosition(account.Id, symbol, settlementAsset);
+        var market = CreateMarketSnapshot(T0.AddMinutes(2)) with { Symbol = symbol };
         var resolvedPortfolio = PortfolioState.Create(
             account.Id,
             [position],
@@ -719,15 +723,15 @@ public sealed class PositionEvaluationServiceTests
             ExchangeAccountConnectionStatus.Connected,
             ExchangeAccountCapabilities.ReadBalance | ExchangeAccountCapabilities.ReadPositions);
 
-    private static Position CreatePosition(ExchangeAccountId accountId) =>
+    private static Position CreatePosition(ExchangeAccountId accountId, string symbol, string settlementAsset) =>
         Position.Create(
             ExchangePositionKey.Create(
                 accountId,
-                InstrumentId.From("BTCUSDT"),
+                InstrumentId.From(symbol),
                 PositionSide.Long,
                 0),
             MarketCategory.Linear,
-            SettlementAsset.From("USDT"),
+            SettlementAsset.From(settlementAsset),
             1m,
             T0,
             T0,
@@ -841,7 +845,7 @@ public sealed class PositionEvaluationServiceTests
                 Recommendations,
                 Market,
                 Policy,
-                new PositionAssessmentService(),
+                AssessmentService,
                 RecommendationService,
                 EvaluationTransaction,
                 EvaluationOutbox,
@@ -860,6 +864,7 @@ public sealed class PositionEvaluationServiceTests
         public RecordingExchangeAccountRepository Accounts { get; }
         public RecordingPortfolioStateRepository Portfolios { get; }
         public RecordingAssessmentRepository Assessments { get; }
+        public RecordingPositionAssessmentService AssessmentService { get; } = new(new PositionAssessmentService());
         public RecordingRecommendationRepository Recommendations { get; }
         public RecordingMarketSnapshotService Market { get; }
         public RecordingStabilityStateRepository Stability { get; }
@@ -881,6 +886,17 @@ public sealed class PositionEvaluationServiceTests
                 .Concat(Policy.CancellationTokens)
                 .Concat(Publication.CancellationTokens)
                 .Concat(Stability.CancellationTokens);
+    }
+
+    private sealed class RecordingPositionAssessmentService(IPositionAssessmentService inner) : IPositionAssessmentService
+    {
+        public List<PositionAssessmentInput> Inputs { get; } = [];
+
+        public PositionAssessment Assess(PositionAssessmentInput input)
+        {
+            Inputs.Add(input);
+            return inner.Assess(input);
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

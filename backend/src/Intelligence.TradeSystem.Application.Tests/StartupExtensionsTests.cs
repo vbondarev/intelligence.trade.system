@@ -1,4 +1,5 @@
 using Intelligence.TradeSystem.Application.AI;
+using Intelligence.TradeSystem.Application.Assessments;
 using Intelligence.TradeSystem.Application.Market;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -24,6 +25,23 @@ public sealed class StartupExtensionsTests
 
         collector.Should().BeOfType<PublicMarketDataCollector>();
         analysisService.Should().BeOfType<MarketSnapshotService>();
+    }
+
+    [Fact]
+    public void AddApplication_Resolves_Assessment_Abstraction_And_Concrete_In_The_Same_Scope()
+    {
+        var services = new ServiceCollection();
+        services.AddApplication();
+
+        using var serviceProvider = services.BuildServiceProvider(validateScopes: true);
+        using var firstScope = serviceProvider.CreateScope();
+        using var secondScope = serviceProvider.CreateScope();
+
+        var concrete = firstScope.ServiceProvider.GetRequiredService<PositionAssessmentService>();
+        var abstraction = firstScope.ServiceProvider.GetRequiredService<IPositionAssessmentService>();
+
+        abstraction.Should().BeSameAs(concrete);
+        abstraction.Should().NotBeSameAs(secondScope.ServiceProvider.GetRequiredService<IPositionAssessmentService>());
     }
 
     [Fact]

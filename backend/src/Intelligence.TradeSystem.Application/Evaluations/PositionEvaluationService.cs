@@ -26,7 +26,7 @@ public sealed class PositionEvaluationService(
     IRecommendationRepository recommendationRepository,
     IMarketSnapshotService marketSnapshotService,
     IRecommendationPolicyDefinitionProvider policyDefinitionProvider,
-    PositionAssessmentService positionAssessmentService,
+    IPositionAssessmentService positionAssessmentService,
     RecommendationService recommendationService,
     IPositionEvaluationTransaction evaluationTransaction,
     IApplicationEventOutbox applicationEventOutbox,
