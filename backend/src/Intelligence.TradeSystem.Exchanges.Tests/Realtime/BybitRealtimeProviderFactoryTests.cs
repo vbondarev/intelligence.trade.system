@@ -2,13 +2,16 @@ using Bybit.Net.Interfaces.Clients;
 using FluentAssertions;
 using Intelligence.TradeSystem.Application.Accounts.Credentials;
 using Intelligence.TradeSystem.Application.Concurrency;
+using Intelligence.TradeSystem.Application.Market.Positions;
 using Intelligence.TradeSystem.Application.Realtime;
 using Intelligence.TradeSystem.Application.Realtime.Observations;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Exchanges.Bybit.ClientFactory;
+using Intelligence.TradeSystem.Exchanges.Bybit.Public;
 using Intelligence.TradeSystem.Exchanges.Bybit.Realtime;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using static Intelligence.TradeSystem.Exchanges.Tests.Realtime.BybitRealtimeTestData;
@@ -162,8 +165,9 @@ public sealed class BybitRealtimeProviderFactoryTests
             .Should().BeSameAs(serviceProvider.GetRequiredService<BybitInstrumentSettlementResolver>());
         serviceProvider.GetRequiredService<TimeProvider>().Should().BeSameAs(TimeProvider.System);
         serviceProvider.GetService<IExchangeRealtimeProvider>().Should().BeNull();
-        services.Should().NotContain(descriptor =>
-            descriptor.ServiceType.FullName == "Microsoft.Extensions.Hosting.IHostedService");
+        var hostedService = Assert.Single(serviceProvider.GetServices<IHostedService>());
+        Assert.IsType<BybitInstrumentPricePrecisionReader>(hostedService);
+        Assert.Same(hostedService, serviceProvider.GetRequiredService<IInstrumentPricePrecisionReader>());
     }
 
     private static BybitRealtimeProviderFactory CreateFactory(Func<BybitCredentials, IBybitSocketClient> clientFactory) =>
