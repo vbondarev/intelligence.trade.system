@@ -1362,8 +1362,28 @@ h2.section-title {
 .open-position-pnl { margin: 0; }
 .open-position-pnl dt { color: var(--color-text-muted); font-size: .75rem; }
 .open-position-pnl dd { margin: 0; font-size: 1.25rem; font-variant-numeric: tabular-nums; font-weight: 650; }
-.overview-preview--open .open-position-assess {
+.open-position-assess-action {
+  position: relative;
   flex: 0 0 auto;
+}
+
+.open-position-assess-tooltip {
+  left: auto;
+  right: 100%;
+  max-inline-size: min(12rem, 70vw);
+}
+
+.open-position-assess:focus-visible + .open-position-assess-tooltip {
+  display: block;
+}
+
+@media (hover: hover) {
+  .open-position-assess-action:hover .open-position-assess-tooltip {
+    display: block;
+  }
+}
+
+.overview-preview--open .open-position-assess {
   border-color: var(--color-accent-text);
   background: color-mix(in srgb, var(--color-selected) 80%, var(--color-accent));
 }

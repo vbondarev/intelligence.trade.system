@@ -1,5 +1,4 @@
-import { Tooltip } from '@mantine/core';
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   formatAssetAmount,
   formatLeverage,
@@ -48,6 +47,21 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
   busy: boolean;
   onEvaluate: () => void;
 }) {
+  const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  const tooltip = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    function dismissTooltip(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || !tooltip.current?.getClientRects().length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setTooltipDismissed(true);
+    }
+
+    document.addEventListener('keydown', dismissTooltip, true);
+    return () => document.removeEventListener('keydown', dismissTooltip, true);
+  }, []);
+
   return (
     <>
       {position && (
@@ -58,13 +72,19 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
           </dd>
         </dl>
       )}
-      <Tooltip label="Оценить позицию" events={{ hover: true, focus: true, touch: false }}>
+      <div
+        className="open-position-assess-action"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch') setTooltipDismissed(false);
+        }}
+      >
         <button
           type="button"
           className="button button-secondary overview-icon-button open-position-assess"
           aria-label="Оценить позицию"
           aria-disabled={busy || position === null}
           aria-busy={busy}
+          onFocus={() => setTooltipDismissed(false)}
           onClick={() => { if (position !== null) onEvaluate(); }}
         >
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -74,7 +94,10 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
             <path d="m18.7 18.2 3.2 3.2" />
           </svg>
         </button>
-      </Tooltip>
+        {!tooltipDismissed && (
+          <span className="overview-tooltip open-position-assess-tooltip" ref={tooltip} role="tooltip">Оценить позицию</span>
+        )}
+      </div>
     </>
   );
 }
