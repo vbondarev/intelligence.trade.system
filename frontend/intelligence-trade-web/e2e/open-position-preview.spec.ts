@@ -168,6 +168,71 @@ for (const width of [320, 1440]) {
   });
 }
 
+for (const width of [320, 390]) {
+  test(`подсказка недоступной оценки остаётся в viewport при ${width} CSS px`, async ({ page, hasTouch }) => {
+    test.skip(hasTouch, 'Наведение проверяется в настольном браузере');
+    await page.setViewportSize({ width, height: 900 });
+    await mockBusinessData(page);
+    await mockPositionPage(page);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/bff/me/positions/btc', async (route) => {
+      await pending;
+      await route.fulfill({ status: 503 });
+    });
+    const posts: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/bff/me/positions/btc/evaluation') {
+        posts.push(request.url());
+      }
+    });
+
+    await loginThroughLanding(page);
+    await page.getByRole('link', { name: /^BTCUSDT/ }).click();
+    const card = page.getByRole('region', { name: 'BTCUSDT', exact: true });
+    const assess = card.getByRole('button', { name: 'Оценить позицию' });
+    const hint = card.getByRole('tooltip').filter({ hasText: 'Оценить позицию' });
+    const close = card.getByRole('button', { name: 'Закрыть карточку позиции' });
+
+    async function checkDisabledTooltip() {
+      await expect(assess).toHaveAttribute('aria-disabled', 'true');
+      await close.focus();
+      await assess.hover();
+      await expect(hint).toBeVisible();
+      await expect(hint).toBeInViewport({ ratio: 1 });
+      const bounds = await hint.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2, { steps: 8 });
+      await expect(hint).toBeVisible();
+      await page.mouse.move(1, 1);
+      await expect(hint).toBeHidden();
+
+      await close.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(assess).toBeFocused();
+      await expect(hint).toBeVisible();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+      await expect(hint).toBeHidden();
+      await expect(assess).toBeFocused();
+      await expect(card).toBeVisible();
+    }
+
+    try {
+      await expect(card.getByText('Загружаем позицию…')).toBeVisible();
+      await checkDisabledTooltip();
+    } finally {
+      release();
+    }
+    await expect(card.getByText('Загружаем позицию…')).toBeHidden();
+    await expect(card.getByRole('button', { name: 'Повторить', exact: true })).toBeVisible();
+    await checkDisabledTooltip();
+    expect(posts).toHaveLength(0);
+  });
+}
+
 test('компоновка открытой карточки во всех вкладках совпадает с согласованной структурой', async ({ page }, testInfo) => {
   const mobile = testInfo.project.name === 'mobile-webkit';
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1707, height: 842 });

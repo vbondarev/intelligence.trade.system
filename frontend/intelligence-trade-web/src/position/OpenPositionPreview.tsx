@@ -48,13 +48,16 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
   onEvaluate: () => void;
 }) {
   const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  const action = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     function dismissTooltip(event: KeyboardEvent) {
       if (event.key !== 'Escape' || !tooltip.current?.getClientRects().length) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.target instanceof Node && action.current?.contains(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       setTooltipDismissed(true);
     }
 
@@ -74,6 +77,7 @@ export function OpenPositionActions({ position, busy, onEvaluate }: {
       )}
       <div
         className="open-position-assess-action"
+        ref={action}
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') setTooltipDismissed(false);
         }}

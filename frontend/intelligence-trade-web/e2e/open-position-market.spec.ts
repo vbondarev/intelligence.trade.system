@@ -275,6 +275,29 @@ test('карта уровней разносит увеличенные подп
   await trends.evaluate((element) => { (element as HTMLElement).style.removeProperty('width'); });
 });
 
+test('первый Escape закрывает меню графика при видимой подсказке оценки', async ({ page, hasTouch }) => {
+  test.skip(hasTouch, 'Наведение проверяется в настольном браузере');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { market } = await openMarket(page);
+  const menu = market.getByRole('button', { name: 'Действия графика' });
+  await expect(menu).toBeEnabled();
+  await menu.press('Enter');
+  const item = market.getByRole('menuitem', { name: 'Показать все уровни' });
+  await expect(market.getByRole('menu').locator('[data-autofocus]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(item).toBeFocused();
+
+  await page.getByRole('button', { name: 'Оценить позицию' }).hover();
+  const hint = page.getByRole('tooltip').filter({ hasText: 'Оценить позицию' });
+  await expect(hint).toBeVisible();
+  await expect(item).toBeVisible();
+  await expect(item).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(hint).toBeHidden();
+  await expect(item).toBeHidden();
+  await expect(menu).toBeFocused();
+});
+
 test('данные XRP SHORT доступны на четырёх интервалах и сохраняются при развороте графика', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Проверка нативного полноэкранного режима выполняется в Chromium');
   const { market } = await openMarket(page);

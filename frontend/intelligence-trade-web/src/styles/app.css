@@ -1365,6 +1365,7 @@ h2.section-title {
 .open-position-assess-action {
   position: relative;
   flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 
 .open-position-assess-tooltip {
