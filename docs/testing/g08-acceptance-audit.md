@@ -4,7 +4,37 @@
 
 Этот документ отделяет наличие реализации от доказанного выполнения критериев. Ручные результаты пользователя учитываются как его сообщение, без приписывания агенту самостоятельного наблюдения. Подробная применимость WCAG — в [матрице](g08-wcag22-aa-matrix.md); протокол ручной проверки — в [инструкции](g08-manual-wcag-protocol.md).
 
-## Повторная проверка по поправке v1.0
+## Пакет v0.1 FIX‑01–FIX‑03
+
+Проверенный исходный код — [`fa52be9b587b867214f8f938d34d51d4a95ab353`](https://github.com/vbondarev/intelligence.trade.system/commit/fa52be9b587b867214f8f938d34d51d4a95ab353), база [`dafaf6b`](https://github.com/vbondarev/intelligence.trade.system/commit/dafaf6b7022634446e4ff2b7a2f07e18d58f75c3). Документационный коммит сохраняет дерево frontend этой ревизии. Среда — Windows 10.0.26300, Playwright 1.63.0, Chromium r1243, mobile WebKit r2359 и Chrome 158.0.8127.37 для нативного автозаполнения. Проверки выполнялись на двух loopback-стендах с Identity/BFF и временными PostgreSQL. Синтетические ответы использовались для графика и негативных сценариев позиции. [Поправка v1.0](https://github.com/vbondarev/intelligence.trade.system/issues/225#issuecomment-7408970526) · [Проверки Draft PR #330](https://github.com/vbondarev/intelligence.trade.system/pull/330/checks)
+
+Сборки Web на Windows и в Docker сформировали одни и те же файлы `index-Blt-o8pH.js`, `PositionPage-C4Tcmdbz.js` и `index-et-F8D00.css`. [Матрица WCAG](g08-wcag22-aa-matrix.md#сверка-по-пакету-v01)
+
+### FIX-01
+
+**PASS — 2/2.** На 320 и 390 CSS px настольный Chromium открыл карточку с задержанным ответом позиции, затем получил `503`. В обоих состояниях кнопка имела `aria-disabled="true"`. Весь прямоугольник подсказки находился внутри viewport. Переход указателя на текст сохранял подсказку. Клавиатура открывала подсказку переводом фокуса, Escape скрывал её и оставлял фокус на кнопке и карточку открытой. Попытки запуска оценки дали **0 POST**. На загруженной позиции штатный сценарий подтвердил **1 POST** по явной команде, в том числе при повторном нажатии в состоянии ожидания. [Регрессия карточки](https://github.com/vbondarev/intelligence.trade.system/blob/fa52be9b587b867214f8f938d34d51d4a95ab353/frontend/intelligence-trade-web/e2e/open-position-preview.spec.ts#L171-L234)
+
+### FIX-02
+
+**PASS — 1/1.** При ширине 1440 CSS px в Chromium открыли «Действия графика» клавиатурой и перевели фокус на пункт меню. Указатель навели на «Оценить позицию» без клика. Меню и подсказка были видимы, пункт сохранял фокус. Первое нажатие Escape скрыло подсказку, закрыло меню и вернуло фокус на «Действия графика». Прошли также штатные сценарии Escape на кнопке оценки и двух нажатий Escape в полноэкранном графике. [Регрессия меню и полноэкранного режима](https://github.com/vbondarev/intelligence.trade.system/blob/fa52be9b587b867214f8f938d34d51d4a95ab353/frontend/intelligence-trade-web/e2e/open-position-market.spec.ts#L278-L357)
+
+### Identity
+
+**PASS — успешный вход после нативного автозаполнения.** Windows, установленный Chrome 158.0.8127.37 в headless-режиме, отдельный постоянный профиль, viewport 320×740. В штатном менеджере паролей сохранена синтетическая запись для тестового Identity на loopback. При открытии формы входа в профиле отсутствовали сессионные cookies. После взаимодействия с полем логина оба поля заполнились сохранённой записью, и для обоих Chrome вернул `:-webkit-autofill = true`. Отправка формы завершилась переходом на авторизованный `/app` с заголовком «Обзор». Протокол фиксирует совпадение полей с записью без значений имени и пароля. [Штатные проверки формы Identity](https://github.com/vbondarev/intelligence.trade.system/blob/fa52be9b587b867214f8f938d34d51d4a95ab353/frontend/intelligence-trade-web/e2e/identity-login.spec.ts)
+
+### График
+
+**PASS — 4/4 целевых сценария.** В Chromium и mobile WebKit при смене BTCUSDT → ETHUSDC и 1h → 4h были сопоставлены UTC-время, OHLC и ценовые уровни из синтетических ответов. Например, после перехода BTCUSDT на 4h таблица показала свечу `2026-10-12T08:00:00Z`, OHLC `61900 / 62200 / 61700 / 62000` и поддержку `59500`. Прежняя свеча исчезла. Встроенный «Рынок» показал доступное имя, контур фокуса `solid 2px` и точную цену входа `60 000 USDT` в легенде. Штатные тесты дополнили сверку управлением шкалами и переходом к отдельной странице из поиска. Объём встроенного графика определяет #321. [Штатные сценарии WCAG](https://github.com/vbondarev/intelligence.trade.system/blob/fa52be9b587b867214f8f938d34d51d4a95ab353/frontend/intelligence-trade-web/e2e/wcag-remediation.spec.ts) · [Поправка #321](https://github.com/vbondarev/intelligence.trade.system/issues/321#issuecomment-7351661904)
+
+### Итог проверок пакета
+
+Frontend typecheck, lint, production build и Docker build прошли. Итоговый unit/component-прогон дал **640 PASS** при двух workers. В первом параллельном прогоне один существующий unit-тест маршрута позиции не дождался заголовка. Повтор полного набора с меньшей параллельностью прошёл.
+
+Браузерный набор карточки, графика, WCAG и входа дал **55 PASS, 9 SKIP** по конфигурации браузеров. Три новых сценария повторно прошли после усиления проверки видимости во всём viewport. Windows full-stack realtime recovery дал **6/6 PASS**, по три в Chromium и mobile WebKit. На временной PostgreSQL проверены доставка через outbox, восстановление пропущенного события, REST-сверка на паузе и обновление позиции. [Сценарии realtime recovery](https://github.com/vbondarev/intelligence.trade.system/blob/fa52be9b587b867214f8f938d34d51d4a95ab353/frontend/intelligence-trade-web/e2e/realtime-full-stack.spec.ts)
+
+Итоговый G‑08 остаётся `BLOCKED_BY_VERIFICATION` до PASS обязательного Windows WebKit HTTPS gate на официальном артефакте. Для NVDA действует `PAUSED_BY_OWNER`. [Задача #226](https://github.com/vbondarev/intelligence.trade.system/issues/226)
+
+## Проверка по поправке v1.0 до пакета FIX‑01–FIX‑03
 
 Исправление и проверки выполнены на базе [`dafaf6b`](https://github.com/vbondarev/intelligence.trade.system/commit/dafaf6b7022634446e4ff2b7a2f07e18d58f75c3) на изолированном стенде. Вход использовал Identity и BFF. График и оценка проверены с синтетическими ответами. [Утверждённая поправка v1.0](https://github.com/vbondarev/intelligence.trade.system/issues/225#issuecomment-7408970526)
 
