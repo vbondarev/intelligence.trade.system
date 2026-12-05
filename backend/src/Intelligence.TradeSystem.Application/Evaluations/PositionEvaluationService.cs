@@ -16,7 +16,7 @@ using Intelligence.TradeSystem.Domain.Snapshots;
 namespace Intelligence.TradeSystem.Application.Evaluations;
 
 /// <summary>
-/// Координирует явный процесс оценки позиции без синхронизации с private API биржи.
+/// Координирует ручную и фоновую оценку позиции без синхронизации с private API биржи.
 /// </summary>
 public sealed class PositionEvaluationService(
     IPositionRepository positionRepository,
@@ -100,6 +100,65 @@ public sealed class PositionEvaluationService(
                 PositionEvaluationNotEvaluableReason.PortfolioUnavailable);
         }
 
+        return await EvaluatePreparedAsync(userId, position, account, null, cancellationToken);
+    }
+
+    public async Task<ScheduledPositionEvaluationResult> EvaluateScheduledAsync(
+        UserId userId,
+        PositionId positionId,
+        IPositionEvaluationScheduleCommit schedule,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureUserId(userId);
+        EnsurePositionId(positionId);
+        ArgumentNullException.ThrowIfNull(schedule);
+
+        var position = await positionRepository.GetByIdAsync(userId, positionId, cancellationToken);
+        if (position is null || position.Value.TrackingState == PositionTrackingState.Closed)
+            return new(ScheduledPositionEvaluationOutcome.Excluded);
+
+        var account = await exchangeAccountRepository.GetByIdAsync(
+            userId, position.Value.ExchangePositionKey.ExchangeAccountId, cancellationToken);
+        if (account is null ||
+            account.Value.ConnectionStatus == ExchangeAccountConnectionStatus.Disabled ||
+            account.Value.ExchangeId != ExchangeId.Bybit ||
+            position.Value.MarketCategory is not (MarketCategory.Spot or MarketCategory.Linear or MarketCategory.Inverse))
+        {
+            return new(ScheduledPositionEvaluationOutcome.Excluded);
+        }
+
+        if (position.Value.TrackingState is PositionTrackingState.Stale or PositionTrackingState.Unknown)
+            return new(ScheduledPositionEvaluationOutcome.Deferred);
+
+        try
+        {
+            var result = await EvaluatePreparedAsync(userId, position, account, schedule, cancellationToken);
+            return result.Outcome == PositionEvaluationOutcome.Succeeded
+                ? new(ScheduledPositionEvaluationOutcome.Succeeded)
+                : new(ScheduledPositionEvaluationOutcome.Failed, result.NotEvaluableReason);
+        }
+        catch (MarketDataUnavailableException)
+        {
+            return new(ScheduledPositionEvaluationOutcome.Failed, Failure: ScheduledPositionEvaluationFailure.MarketUnavailable);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            return new(ScheduledPositionEvaluationOutcome.Failed, Failure: ScheduledPositionEvaluationFailure.ConcurrencyConflict);
+        }
+        catch (ScheduleLeaseLostException)
+        {
+            return new(ScheduledPositionEvaluationOutcome.Failed, Failure: ScheduledPositionEvaluationFailure.LeaseLost);
+        }
+    }
+
+    private async Task<PositionEvaluationResult> EvaluatePreparedAsync(
+        UserId userId,
+        Versioned<Position> position,
+        Versioned<ExchangeAccount> account,
+        IPositionEvaluationScheduleCommit? schedule,
+        CancellationToken cancellationToken)
+    {
+        var positionId = position.Value.Id;
         var portfolio = await portfolioStateRepository.GetLatestAsync(
             userId,
             account.Value.Id,
@@ -196,6 +255,12 @@ public sealed class PositionEvaluationService(
                         "The portfolio evaluation snapshot became stale before persistence.");
                 }
 
+                if (schedule is not null &&
+                    !await schedule.LockOwnedLeaseAsync(userId, positionId, persistenceCancellationToken))
+                {
+                    throw new ScheduleLeaseLostException();
+                }
+
                 await positionAssessmentRepository.SaveAsync(
                     userId,
                     assessment,
@@ -221,6 +286,9 @@ public sealed class PositionEvaluationService(
                         userId.Value,
                         positionId.Value),
                     persistenceCancellationToken);
+
+                if (schedule is not null)
+                    await schedule.CompleteSuccessAsync(persistenceCancellationToken);
             },
             cancellationToken);
 
@@ -235,6 +303,8 @@ public sealed class PositionEvaluationService(
                 persistedAssessment,
                 recommendationResult.Recommendation));
     }
+
+    private sealed class ScheduleLeaseLostException : Exception;
 
     private static bool HasConsistentPortfolioPosition(
         Position position,

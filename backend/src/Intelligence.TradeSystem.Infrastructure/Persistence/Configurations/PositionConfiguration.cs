@@ -83,6 +83,10 @@ public sealed class PositionConfiguration : IEntityTypeConfiguration<PositionEnt
             .OnDelete(DeleteBehavior.Restrict)
             .HasConstraintName("fk_positions_exchange_accounts");
 
+        builder.HasIndex(position => position.Id, "ix_positions_evaluation_schedule_discovery")
+            .HasFilter("\"tracking_state\" <> 'Closed'")
+            .HasDatabaseName("ix_positions_evaluation_schedule_discovery");
+
         builder.HasIndex(position => new
         {
             position.ExchangeAccountId,

@@ -28,6 +28,7 @@ public partial class Program
             builder.Services.AddExchangeAccountBackgroundSynchronization(builder.Configuration);
             builder.Services.AddExchangeRealtimeObservation(builder.Configuration);
             builder.Services.AddApplicationEventOutboxDispatcher(builder.Configuration);
+            builder.Services.AddPositionEvaluationScheduling(builder.Configuration);
         }
 
         builder.Services.AddApiPresentation();

@@ -3,6 +3,7 @@ using Intelligence.TradeSystem.Application.Assessments;
 using Intelligence.TradeSystem.Application.Concurrency;
 using Intelligence.TradeSystem.Application.Events;
 using Intelligence.TradeSystem.Application.Evaluations;
+using Intelligence.TradeSystem.Application.Market;
 using Intelligence.TradeSystem.Application.Portfolio;
 using Intelligence.TradeSystem.Application.Recommendations;
 using Intelligence.TradeSystem.Application.Time;
@@ -604,6 +605,93 @@ public sealed class PositionEvaluationServiceTests
         Assert.All(
             harness.AllCancellationTokens,
             token => Assert.Equal(cancellation.Token, token));
+    }
+
+    [Theory]
+    [InlineData(PositionTrackingState.Stale)]
+    [InlineData(PositionTrackingState.Unknown)]
+    [InlineData(PositionTrackingState.Closed)]
+    public async Task Scheduled_evaluation_checks_tracking_state_before_loading_inputs(PositionTrackingState state)
+    {
+        var harness = CreateHarness();
+        switch (state)
+        {
+            case PositionTrackingState.Stale:
+                harness.Position.RefreshFreshness(harness.AsOf, TimeSpan.Zero);
+                break;
+            case PositionTrackingState.Unknown:
+                harness.Position.MarkUnknown(harness.AsOf);
+                break;
+            case PositionTrackingState.Closed:
+                harness.Position.Close(harness.AsOf);
+                break;
+        }
+
+        var commit = new RecordingScheduleCommit(true);
+        var result = await harness.Service.EvaluateScheduledAsync(harness.UserId, harness.Position.Id, commit);
+        Assert.Equal(state == PositionTrackingState.Closed
+            ? ScheduledPositionEvaluationOutcome.Excluded
+            : ScheduledPositionEvaluationOutcome.Deferred, result.Outcome);
+        Assert.Empty(harness.Portfolios.Calls);
+        Assert.Empty(harness.Market.Calls);
+        Assert.Empty(commit.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Scheduled_evaluation_requires_lease_before_writes(bool ownsLease)
+    {
+        var harness = CreateHarness();
+        var commit = new RecordingScheduleCommit(ownsLease);
+        var result = await harness.Service.EvaluateScheduledAsync(harness.UserId, harness.Position.Id, commit);
+        if (ownsLease)
+        {
+            Assert.Equal(ScheduledPositionEvaluationOutcome.Succeeded, result.Outcome);
+            Assert.Collection(commit.Calls, call => Assert.Equal("lock", call), call => Assert.Equal("complete", call));
+            Assert.Equal(1, harness.Assessments.SaveCalls);
+        }
+        else
+        {
+            Assert.Equal(ScheduledPositionEvaluationFailure.LeaseLost, result.Failure);
+            Assert.Equal("lock", Assert.Single(commit.Calls));
+            Assert.Equal(0, harness.Assessments.SaveCalls);
+        }
+    }
+
+    [Fact]
+    public async Task Scheduled_evaluation_records_existing_market_and_portfolio_failure_reasons()
+    {
+        var harness = CreateHarness();
+        var commit = new RecordingScheduleCommit(true);
+        var portfolio = harness.Portfolios.Value;
+        harness.Portfolios.Value = null;
+        var result = await harness.Service.EvaluateScheduledAsync(harness.UserId, harness.Position.Id, commit);
+        Assert.Equal(PositionEvaluationNotEvaluableReason.PortfolioUnavailable, result.NotEvaluableReason);
+
+        harness.Portfolios.Value = portfolio;
+        harness.Market.Exception = new MarketDataUnavailableException("Test fixture");
+        result = await harness.Service.EvaluateScheduledAsync(harness.UserId, harness.Position.Id, commit);
+        Assert.Equal(ScheduledPositionEvaluationFailure.MarketUnavailable, result.Failure);
+        Assert.Empty(commit.Calls);
+        Assert.Equal(0, harness.Assessments.SaveCalls);
+    }
+
+    private sealed class RecordingScheduleCommit(bool ownsLease) : IPositionEvaluationScheduleCommit
+    {
+        public List<string> Calls { get; } = [];
+
+        public Task<bool> LockOwnedLeaseAsync(UserId userId, PositionId positionId, CancellationToken cancellationToken)
+        {
+            Calls.Add("lock");
+            return Task.FromResult(ownsLease);
+        }
+
+        public Task CompleteSuccessAsync(CancellationToken cancellationToken)
+        {
+            Calls.Add("complete");
+            return Task.CompletedTask;
+        }
     }
 
     private static TestHarness CreateHarness(

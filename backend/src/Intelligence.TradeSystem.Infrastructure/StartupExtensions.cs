@@ -11,6 +11,7 @@ using Intelligence.TradeSystem.Application.Recommendations;
 using Intelligence.TradeSystem.Infrastructure.ApplicationEvents;
 using Intelligence.TradeSystem.Infrastructure.BackgroundSynchronization;
 using Intelligence.TradeSystem.Infrastructure.Evaluation;
+using Intelligence.TradeSystem.Infrastructure.Evaluation.Scheduling;
 using Intelligence.TradeSystem.Infrastructure.MarketCaching;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
@@ -207,6 +208,23 @@ public static class StartupExtensions
         services.AddSingleton<ExchangeRealtimeObservationSupervisor>();
         services.AddHostedService<ExchangeRealtimeObservationWorker>();
         services.AddHostedService<MarketPriceSubscriptionCoordinator>();
+        return services;
+    }
+
+    public static IServiceCollection AddPositionEvaluationScheduling(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.TryAddSingleton<TimeProvider>(_ => TimeProvider.System);
+        services.TryAddSingleton<PositionEvaluationScheduleClock>();
+        services.TryAddScoped<PositionEvaluationScheduleStore>();
+        services.TryAddScoped<PositionEvaluationScheduleExecutor>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<
+            IValidateOptions<PositionEvaluationScheduleOptions>, PositionEvaluationScheduleOptionsValidator>());
+        services.AddOptions<PositionEvaluationScheduleOptions>()
+            .Bind(configuration.GetSection(PositionEvaluationScheduleOptions.SectionName))
+            .ValidateOnStart();
+        services.AddHostedService<PositionEvaluationScheduleWorker>();
         return services;
     }
 

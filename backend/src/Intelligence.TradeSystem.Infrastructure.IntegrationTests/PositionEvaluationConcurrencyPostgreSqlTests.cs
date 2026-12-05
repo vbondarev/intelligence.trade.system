@@ -26,7 +26,7 @@ using Xunit;
 namespace Intelligence.TradeSystem.Infrastructure.IntegrationTests;
 
 [Collection("PostgreSql-B")]
-public sealed class PositionEvaluationConcurrencyPostgreSqlTests(
+public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
     PostgreSqlFixture fixture)
 {
     private static readonly DateTimeOffset T0 =
@@ -712,7 +712,16 @@ public sealed class PositionEvaluationConcurrencyPostgreSqlTests(
     {
         await using var context = fixture.CreateContext();
         await Task.Yield();
+        var service = CreateEvaluationService(context, asOf, transactionFactory, portfolioRepositoryFactory);
+        return await service.EvaluateAsync(userId, positionId);
+    }
 
+    private static PositionEvaluationService CreateEvaluationService(
+        TradeSystemDbContext context,
+        DateTimeOffset asOf,
+        Func<TradeSystemDbContext, IPositionEvaluationTransaction> transactionFactory,
+        Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null)
+    {
         var market = CreateMarketSnapshot(asOf.AddMinutes(-1));
         var policyProvider = new FixedPolicyProvider();
         var positionAssessmentRepository = new PositionAssessmentRepository(context);
@@ -732,7 +741,7 @@ public sealed class PositionEvaluationConcurrencyPostgreSqlTests(
                 stabilityRepository),
             positionAssessmentRepository);
         var evaluationTransaction = transactionFactory(context);
-        var service = new PositionEvaluationService(
+        return new PositionEvaluationService(
             new PositionRepository(context),
             new ExchangeAccountRepository(context),
             portfolioRepository,
@@ -748,8 +757,6 @@ public sealed class PositionEvaluationConcurrencyPostgreSqlTests(
                 PositionAssessmentRules.Default,
                 new PortfolioRiskPolicySettings(0m, 200m, 100m)),
             new FixedTimeProvider(asOf));
-
-        return await service.EvaluateAsync(userId, positionId);
     }
 
     private async Task<ExchangeAccountSyncResult> RunSynchronizationAsync(
