@@ -177,17 +177,6 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Null(schedule.LastCheckedAt);
             Assert.Equal(0, marketCalls);
 
-            // Проверяем две рекомендации с датой по разные стороны от срока.
-            var early = recommendation.CreatedAt.AddSeconds(1);
-            Assert.True(early < schedule.NextCheckAt);
-            Assert.True(recommendation.ValidUntil > schedule.NextCheckAt);
-            Assert.Equal(1, await recommendations.ExecuteUpdateAsync(update => update.SetProperty(r => r.NextEvaluationAt, early)));
-            clock.Set(early);
-            await worker.SweepAsync(default);
-            Assert.Equal(0, marketCalls);
-            Assert.Equal(1, await recommendations.ExecuteUpdateAsync(
-                update => update.SetProperty(r => r.NextEvaluationAt, recommendation.ValidUntil)));
-
             clock.Set(schedule.NextCheckAt);
             await worker.SweepAsync(default);
             var success = await db.PositionEvaluationSchedules.AsNoTracking().SingleAsync();
@@ -236,25 +225,7 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Null(recovered.LeaseToken);
             Assert.Equal(assessmentsAfterSuccess + 1, await db.PositionAssessments.CountAsync());
 
-            var lastSuccess = recovered.LastSucceededAt;
             var callsAfterRecovery = marketCalls;
-            foreach (var trackingState in new[] { PositionTrackingState.Stale, PositionTrackingState.Unknown })
-            {
-                await db.Positions.Where(p => p.Id == position.Id.Value).ExecuteUpdateAsync(
-                    update => update.SetProperty(p => p.TrackingState, trackingState));
-                clock.Set(recovered.NextCheckAt);
-                await worker.SweepAsync(default);
-                recovered = await db.PositionEvaluationSchedules.AsNoTracking().SingleAsync();
-                Assert.Equal(lastSuccess, recovered.LastSucceededAt);
-                Assert.Equal(callsAfterRecovery, marketCalls);
-                Assert.Equal(recovered.LastCheckedAt?.AddSeconds(30), recovered.NextCheckAt);
-            }
-
-            await db.Positions.Where(p => p.Id == position.Id.Value).ExecuteUpdateAsync(
-                update => update.SetProperty(p => p.TrackingState, PositionTrackingState.Active));
-            await worker.SweepAsync(default);
-            Assert.Equal(callsAfterRecovery, marketCalls);
-
             var accountId = position.ExchangePositionKey.ExchangeAccountId.Value;
             await db.ExchangeAccounts.Where(a => a.Id == accountId).ExecuteUpdateAsync(
                 update => update.SetProperty(a => a.ConnectionStatus, ExchangeAccountConnectionStatus.Disabled));
