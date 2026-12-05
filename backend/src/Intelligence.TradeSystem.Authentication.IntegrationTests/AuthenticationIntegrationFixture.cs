@@ -121,6 +121,24 @@ public sealed class AuthenticationIntegrationFixture : IAsyncLifetime
             IdentityFactory,
             BusinessConnectionString);
 
+    internal async Task WithIsolatedBusinessDatabaseAsync(Func<string, Task> action)
+    {
+        var databaseName = $"schedule_{Guid.NewGuid():N}";
+        await CreateDatabaseAsync(databaseName);
+        try
+        {
+            await action(BuildDatabaseConnectionString(databaseName));
+        }
+        finally
+        {
+            await using var connection = new NpgsqlConnection(postgres.GetConnectionString());
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"DROP DATABASE \"{databaseName}\" WITH (FORCE)";
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
     internal IdentityDbContext CreateIdentityContext() =>
         new(new DbContextOptionsBuilder<IdentityDbContext>()
             .UseNpgsql(

@@ -4,6 +4,8 @@ using System.Diagnostics.Metrics;
 using Intelligence.TradeSystem.Infrastructure;
 using Intelligence.TradeSystem.Infrastructure.ApplicationEvents;
 using Intelligence.TradeSystem.Infrastructure.BackgroundSynchronization;
+using Intelligence.TradeSystem.Infrastructure.Evaluation.Scheduling;
+using Microsoft.Extensions.Options;
 using Intelligence.TradeSystem.Infrastructure.Realtime;
 using Intelligence.TradeSystem.ServiceDefaults;
 using Microsoft.Extensions.Configuration;
@@ -95,6 +97,39 @@ public sealed class InfrastructureHostedServiceRegistrationTests
             descriptor =>
                 descriptor.ServiceType == typeof(IHostedService)
                 && descriptor.ImplementationType == typeof(ApplicationEventOutboxDispatcherWorker));
+    }
+
+    [Fact]
+    public void Evaluation_scheduling_registers_one_hosted_service_and_is_disabled_by_default()
+    {
+        var services = new ServiceCollection();
+        services.AddPositionEvaluationScheduling(CreateConfiguration());
+        services.AddPositionEvaluationScheduling(CreateConfiguration());
+
+        services.Should().ContainSingle(descriptor =>
+            descriptor.ServiceType == typeof(IHostedService) &&
+            descriptor.ImplementationType == typeof(PositionEvaluationScheduleWorker));
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptions<PositionEvaluationScheduleOptions>>().Value;
+        Assert.False(options.Enabled);
+        Assert.Equal(TimeSpan.FromMinutes(5), options.Interval);
+    }
+
+    [Fact]
+    public void Evaluation_scheduling_rejects_invalid_bounds_and_interdependent_intervals()
+    {
+        var result = new PositionEvaluationScheduleOptionsValidator().Validate(null, new()
+        {
+            Interval = TimeSpan.FromSeconds(10),
+            PollInterval = TimeSpan.FromSeconds(11),
+            AttemptTimeout = TimeSpan.FromDays(2),
+            LeaseDuration = TimeSpan.FromMilliseconds(1),
+            DiscoveryBatchSize = 4097,
+            MaxChecksPerSweep = 0,
+        });
+
+        Assert.True(result.Failed);
+        Assert.Equal(6, result.Failures!.Count());
     }
 
     private static IConfiguration CreateConfiguration() =>

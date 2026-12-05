@@ -10,6 +10,7 @@ public sealed class TradeSystemDbContext(DbContextOptions<TradeSystemDbContext> 
     public DbSet<ExchangeAccountCredentialEntity> ExchangeAccountCredentials =>
         Set<ExchangeAccountCredentialEntity>();
     public DbSet<PositionEntity> Positions => Set<PositionEntity>();
+    public DbSet<PositionEvaluationScheduleEntity> PositionEvaluationSchedules => Set<PositionEvaluationScheduleEntity>();
     public DbSet<PositionChangeEntity> PositionChanges => Set<PositionChangeEntity>();
     public DbSet<PortfolioStateEntity> PortfolioStates => Set<PortfolioStateEntity>();
     public DbSet<PortfolioPositionStateEntity> PortfolioPositionStates => Set<PortfolioPositionStateEntity>();

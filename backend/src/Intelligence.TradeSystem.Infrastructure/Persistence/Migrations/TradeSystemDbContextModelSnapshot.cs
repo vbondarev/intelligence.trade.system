@@ -986,6 +986,10 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_positions_active_exchange_key")
                         .HasFilter("\"tracking_state\" <> 'Closed'");
 
+                    b.HasIndex(new[] { "Id" }, "ix_positions_evaluation_schedule_discovery")
+                        .HasDatabaseName("ix_positions_evaluation_schedule_discovery")
+                        .HasFilter("\"tracking_state\" <> 'Closed'");
+
                     b.HasIndex(new[] { "ExchangeAccountId", "FirstDetectedAt", "Id" }, "ix_positions_list_account_order")
                         .IsDescending(false, true, true)
                         .HasDatabaseName("ix_positions_list_account_order");
@@ -1000,6 +1004,43 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_positions_position_idx_non_negative", "position_idx >= 0");
 
                             t.HasCheckConstraint("ck_positions_version_positive", "version > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PositionEvaluationScheduleEntity", b =>
+                {
+                    b.Property<Guid>("PositionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("position_id");
+
+                    b.Property<DateTimeOffset?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_checked_at");
+
+                    b.Property<DateTimeOffset?>("LastSucceededAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_succeeded_at");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lease_token");
+
+                    b.Property<DateTimeOffset?>("LeaseUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_until");
+
+                    b.Property<DateTimeOffset>("NextCheckAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_check_at");
+
+                    b.HasKey("PositionId");
+
+                    b.HasIndex("NextCheckAt", "PositionId")
+                        .HasDatabaseName("ix_position_evaluation_schedules_due");
+
+                    b.ToTable("position_evaluation_schedules", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_position_evaluation_schedules_lease", "(lease_token IS NULL) = (lease_until IS NULL)");
                         });
                 });
 
@@ -1404,6 +1445,16 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_positions_exchange_accounts");
+                });
+
+            modelBuilder.Entity("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PositionEvaluationScheduleEntity", b =>
+                {
+                    b.HasOne("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PositionEntity", null)
+                        .WithOne()
+                        .HasForeignKey("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PositionEvaluationScheduleEntity", "PositionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_position_evaluation_schedules_positions");
                 });
 
             modelBuilder.Entity("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PositionObservationCursorEntity", b =>
