@@ -756,6 +756,126 @@ public sealed class PositionEvaluationServiceTests
             Assert.Single(isolated, change => change.Field == AssessmentComparisonField.PortfolioRisk).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Crossing_known_level_is_an_exit_from_near_zone(bool support)
+    {
+        var harness = CreateHarness();
+        var snapshot = harness.Market.Snapshot;
+        harness.Market.Snapshot = snapshot with
+        {
+            H4 = snapshot.H4 with { Support1 = 104.75m, Resistance1 = 105.25m }
+        };
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var knownLevels = harness.Market.Snapshot;
+        harness.Market.Snapshot = knownLevels with
+        {
+            Price = knownLevels.Price with { MarkPrice = support ? 103m : 107m }
+        };
+        var current = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+
+        var field = Assert.Single(
+            PositionAssessmentComparisonPolicy.Compare(previous, current, rules, rules, null, null, false, false),
+            comparison => comparison.Field == (support ? AssessmentComparisonField.Support : AssessmentComparisonField.Resistance));
+
+        Assert.Equal(AssessmentComparisonStatus.Changed, field.Status);
+        Assert.Equal("Near", field.Before);
+        Assert.Equal("Outside", field.After);
+    }
+
+    [Fact]
+    public void Missing_support_does_not_suppress_resistance_transition()
+    {
+        var harness = CreateHarness();
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var snapshot = harness.Market.Snapshot;
+        harness.Market.Snapshot = snapshot with
+        {
+            H4 = snapshot.H4 with { Support1 = null, Support1Strength = null, Resistance1 = 105.25m }
+        };
+        var current = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+        var fields = PositionAssessmentComparisonPolicy.Compare(previous, current, rules, rules, null, null, false, false);
+
+        Assert.Equal(AssessmentComparisonReason.MissingInput,
+            Assert.Single(fields, field => field.Field == AssessmentComparisonField.Support).Reason);
+        Assert.Equal(AssessmentComparisonStatus.Changed,
+            Assert.Single(fields, field => field.Field == AssessmentComparisonField.Resistance).Status);
+    }
+
+    [Theory]
+    [InlineData(49, AssessmentLiquidationState.Invalid)]
+    [InlineData(0, AssessmentLiquidationState.Unavailable)]
+    public void Unusable_liquidation_state_does_not_emit_a_zone_transition(int mark, AssessmentLiquidationState state)
+    {
+        var harness = CreateHarness();
+        var snapshot = harness.Market.Snapshot;
+        harness.Market.Snapshot = snapshot with { Price = snapshot.Price with { MarkPrice = 52m } };
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        Assert.Equal(AssessmentLiquidationState.Near, previous.Result.Liquidation.State);
+        harness.Market.Snapshot = snapshot with { Price = snapshot.Price with { MarkPrice = mark, LastPrice = mark } };
+        var current = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        Assert.Equal(state, current.Result.Liquidation.State);
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+
+        var field = Assert.Single(
+            PositionAssessmentComparisonPolicy.Compare(previous, current, rules, rules, null, null, false, false),
+            comparison => comparison.Field == AssessmentComparisonField.Liquidation);
+
+        Assert.Equal(AssessmentComparisonStatus.NotComparable, field.Status);
+        Assert.Equal(AssessmentComparisonReason.MissingInput, field.Reason);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Changing_one_threshold_keeps_unrelated_categories_comparable(bool levelThreshold)
+    {
+        var harness = CreateHarness();
+        var assessment = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+        var changed = levelThreshold
+            ? rules with { NearbyLevelDistancePercent = rules.NearbyLevelDistancePercent + 1m }
+            : rules with { LiquidationDangerDistancePercent = rules.LiquidationDangerDistancePercent + 1m };
+        var fields = PositionAssessmentComparisonPolicy.Compare(assessment, assessment, rules, changed, null, null, false, false);
+
+        foreach (var field in fields.Skip(3))
+        {
+            var changedRules = levelThreshold
+                ? field.Field is AssessmentComparisonField.Support or AssessmentComparisonField.Resistance
+                : field.Field == AssessmentComparisonField.Liquidation;
+            Assert.Equal(changedRules ? AssessmentComparisonStatus.NotComparable : AssessmentComparisonStatus.Unchanged,
+                field.Status);
+            Assert.Equal(changedRules ? AssessmentComparisonReason.IncompatibleRules : null, field.Reason);
+        }
+    }
+
+    [Fact]
+    public void Price_and_pnl_noise_inside_existing_states_is_unchanged()
+    {
+        var harness = CreateHarness();
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var snapshot = harness.Market.Snapshot;
+        harness.Market.Snapshot = snapshot with { Price = snapshot.Price with { MarkPrice = 105.25m } };
+        var position = harness.Position;
+        position.ApplyObservation(position.Size, T0.AddMinutes(3), position.AverageEntryPrice, position.PositionValue,
+            position.Leverage, 105.25m, position.BreakEvenPrice, position.LiquidationPrice, unrealizedPnl: 2m,
+            takeProfit: position.TakeProfit, stopLoss: position.StopLoss, trailingStop: position.TrailingStop);
+        harness.Portfolios.Value = PortfolioState.Create(
+            harness.Account.Id, [position], new PortfolioCapitalState(1_000m, 800m, T0.AddMinutes(3), 1_000m),
+            T0.AddMinutes(3), TimeSpan.FromMinutes(5));
+        var current = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        Assert.NotEqual(previous.Result.CurrentPrice, current.Result.CurrentPrice);
+        Assert.NotEqual(previous.Result.Pnl.UnrealizedPnl, current.Result.Pnl.UnrealizedPnl);
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+
+        var fields = PositionAssessmentComparisonPolicy.Compare(previous, current, rules, rules, null, null, false, false);
+
+        Assert.All(fields.Skip(3), field => Assert.Equal(AssessmentComparisonStatus.Unchanged, field.Status));
+    }
+
     [Fact]
     public async Task Evaluate_returns_new_assessment_with_kept_previous_recommendation()
     {
