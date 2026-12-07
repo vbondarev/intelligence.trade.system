@@ -115,6 +115,7 @@ public static class StartupExtensions
         services.AddScoped<IPortfolioReadStore, PortfolioReadRepository>();
         services.AddScoped<PortfolioReadService>();
         services.AddScoped<IPositionAssessmentRepository, PositionAssessmentRepository>();
+        services.AddScoped<IPositionAssessmentComparisonStore, PositionAssessmentComparisonStore>();
         if (services.Any(descriptor =>
                 descriptor.ServiceType == typeof(IMarketSnapshotService)))
         {

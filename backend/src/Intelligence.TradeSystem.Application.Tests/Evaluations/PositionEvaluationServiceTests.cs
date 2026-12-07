@@ -18,6 +18,27 @@ namespace Intelligence.TradeSystem.Application.Tests.Evaluations;
 
 public sealed class PositionEvaluationServiceTests
 {
+    private sealed class RecordingComparisonStore : IPositionAssessmentComparisonStore
+    {
+        public PositionAssessmentComparisonBaseline? Baseline { get; set; }
+        public Dictionary<(UserId, PositionId, PositionAssessmentId), StoredPositionAssessmentComparison> Results { get; } = [];
+
+        public Task<StoredPositionAssessmentComparison?> GetAsync(
+            UserId userId, PositionId positionId, PositionAssessmentId assessmentId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Results.GetValueOrDefault((userId, positionId, assessmentId)));
+
+        public Task<PositionAssessmentComparisonBaseline?> GetBaselineAsync(
+            UserId userId, PositionId positionId, CancellationToken cancellationToken) => Task.FromResult(Baseline);
+
+        public Task SaveAsync(UserId userId, PositionId positionId, PositionAssessmentId assessmentId,
+            StoredPositionAssessmentComparison comparison, CancellationToken cancellationToken)
+        {
+            Results.Add((userId, positionId, assessmentId), comparison);
+            return Task.CompletedTask;
+        }
+    }
+
     private static readonly DateTimeOffset T0 = new(2026, 9, 21, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -542,6 +563,88 @@ public sealed class PositionEvaluationServiceTests
     }
 
     [Fact]
+    public async Task Repeated_assessment_returns_saved_result_without_writing_again()
+    {
+        var harness = CreateHarness();
+        var assessment = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        harness.AssessmentService.FixedAssessment = assessment;
+
+        var first = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+        var saved = Assert.Single(harness.Comparisons.Results).Value;
+        Assert.Null(saved.PreviousAssessmentId);
+        Assert.Empty(saved.Comparison.Fields);
+        harness.Recommendations.Current = new(first.Snapshot!.Recommendation!, ConcurrencyVersion.Initial);
+        var repeated = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+
+        Assert.Equal(first.Snapshot!.Assessment.Id, repeated.Snapshot!.Assessment.Id);
+        Assert.Equal(first.Snapshot.Recommendation!.Id, repeated.Snapshot.Recommendation!.Id);
+        Assert.Equal(1, harness.Assessments.SaveCalls);
+        Assert.Single(harness.EvaluationOutbox.Events);
+        Assert.Single(harness.Comparisons.Results);
+    }
+
+    [Fact]
+    public void Comparison_detects_recommendation_field_changes_independently_of_legacy_priority_and_market_time()
+    {
+        var harness = CreateHarness();
+        var assessment = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var before = new PublishedRecommendationState(Guid.NewGuid(), PositionAction.Watch, AddDecision.DoNotAdd, null);
+        var after = before with { Id = Guid.NewGuid(), Action = PositionAction.Hold, Priority = RecommendationPriority.Critical };
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+        var fields = PositionAssessmentComparisonPolicy.Compare(
+            assessment, assessment, rules, rules, before, after, publishedRecommendation: true, lateEvaluation: true);
+
+        Assert.Collection(fields.Take(3),
+            action => Assert.Equal(AssessmentComparisonStatus.Changed, action.Status),
+            add => Assert.Equal(AssessmentComparisonStatus.Unchanged, add.Status),
+            priority => Assert.Equal(AssessmentComparisonReason.MissingInput, priority.Reason));
+        Assert.All(fields.Skip(3), field => Assert.Equal(AssessmentComparisonReason.LateEvaluation, field.Reason));
+
+        var unpublished = PositionAssessmentComparisonPolicy.Compare(
+            assessment, assessment, rules, rules, before, after, publishedRecommendation: false, lateEvaluation: false);
+        Assert.DoesNotContain(unpublished, field => field.Status == AssessmentComparisonStatus.Changed);
+    }
+
+    [Fact]
+    public void Comparison_detects_trend_levels_risk_and_liquidation_and_isolates_bad_market_data()
+    {
+        var harness = CreateHarness();
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var market = harness.Market.Snapshot;
+        harness.Market.Snapshot = market with
+        {
+            Price = market.Price with { MarkPrice = 52m },
+            H4 = market.H4 with { Trend = MarketTrend.Bearish, Support1 = 51.8m, Resistance1 = 52.2m }
+        };
+        harness.Portfolios.Value = PortfolioState.Create(
+            harness.Account.Id, [harness.Position],
+            new PortfolioCapitalState(35m, 35m, T0, 35m),
+            T0.AddMinutes(1), TimeSpan.FromMinutes(5));
+        var current = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+
+        foreach (var pair in new[] { (previous, current), (current, previous) })
+        {
+            var changes = PositionAssessmentComparisonPolicy.Compare(
+                pair.Item1, pair.Item2, rules, rules, null, null, publishedRecommendation: false, lateEvaluation: false);
+            Assert.All(changes.Skip(3), change => Assert.Equal(AssessmentComparisonStatus.Changed, change.Status));
+        }
+
+        var changedMarket = harness.Market.Snapshot;
+        harness.Market.Snapshot = changedMarket with
+        {
+            H4 = changedMarket.H4 with { Trend = MarketTrend.Unknown }
+        };
+        var uncertain = CreateStructuredAssessment(harness, T0.AddMinutes(4));
+        var isolated = PositionAssessmentComparisonPolicy.Compare(
+            previous, uncertain, rules, rules, null, null, publishedRecommendation: false, lateEvaluation: false);
+        Assert.Equal(AssessmentComparisonReason.MissingInput,
+            Assert.Single(isolated, change => change.Field == AssessmentComparisonField.Trend).Reason);
+        Assert.Equal(AssessmentComparisonStatus.Changed,
+            Assert.Single(isolated, change => change.Field == AssessmentComparisonField.PortfolioRisk).Status);
+    }
+
+    [Fact]
     public async Task Evaluate_returns_new_assessment_with_kept_previous_recommendation()
     {
         var harness = CreateHarness();
@@ -936,6 +1039,7 @@ public sealed class PositionEvaluationServiceTests
                 AssessmentService,
                 RecommendationService,
                 EvaluationTransaction,
+                Comparisons,
                 EvaluationOutbox,
                 settings,
                 new FixedTimeProvider(asOf));
@@ -960,6 +1064,7 @@ public sealed class PositionEvaluationServiceTests
         public RecordingEvaluationTransaction EvaluationTransaction { get; }
         public RecordingEvaluationEventOutbox EvaluationOutbox { get; }
         public RecommendationService RecommendationService { get; }
+        public RecordingComparisonStore Comparisons { get; } = new();
         public PositionEvaluationService Service { get; }
         public RecommendationApplicationResultKind? LastRecommendationKind =>
             Publication.LastKind;
@@ -979,11 +1084,12 @@ public sealed class PositionEvaluationServiceTests
     private sealed class RecordingPositionAssessmentService(IPositionAssessmentService inner) : IPositionAssessmentService
     {
         public List<PositionAssessmentInput> Inputs { get; } = [];
+        public PositionAssessment? FixedAssessment { get; set; }
 
         public PositionAssessment Assess(PositionAssessmentInput input)
         {
             Inputs.Add(input);
-            return inner.Assess(input);
+            return FixedAssessment ?? inner.Assess(input);
         }
     }
 
@@ -1183,7 +1289,7 @@ public sealed class PositionEvaluationServiceTests
             UserId userId,
             RecommendationId id,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<Versioned<Recommendation>?>(null);
+            Task.FromResult<Versioned<Recommendation>?>(Current?.Value.Id == id ? Current : null);
 
         public Task EnsureCurrentAsync(
             UserId userId,

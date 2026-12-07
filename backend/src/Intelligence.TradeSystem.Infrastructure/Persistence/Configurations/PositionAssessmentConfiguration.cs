@@ -1,5 +1,6 @@
 using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Intelligence.TradeSystem.Infrastructure.Persistence.Configurations;
@@ -57,6 +58,19 @@ public sealed class PositionAssessmentConfiguration : IEntityTypeConfiguration<P
         builder.Property(assessment => assessment.ResultJson)
             .HasColumnName("result_json")
             .HasColumnType("jsonb");
+        builder.Property(assessment => assessment.WriteOrder)
+            .HasColumnName("write_order")
+            .HasDefaultValueSql("nextval('position_assessment_write_order')")
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+        builder.HasIndex(assessment => new { assessment.PositionId, assessment.WriteOrder })
+            .HasDatabaseName("ix_position_assessments_position_write_order")
+            .IsDescending(false, true)
+            .HasFilter("write_order IS NOT NULL");
+        builder.HasIndex(assessment => assessment.WriteOrder)
+            .HasDatabaseName("ux_position_assessments_write_order")
+            .HasFilter("write_order IS NOT NULL")
+            .IsUnique();
+
         builder.Property(assessment => assessment.CreatedAt)
             .HasColumnName("created_at")
             .HasColumnType("timestamp with time zone");

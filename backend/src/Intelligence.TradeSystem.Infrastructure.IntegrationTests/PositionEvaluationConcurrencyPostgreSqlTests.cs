@@ -116,6 +116,48 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
     }
 
     [Fact]
+    public async Task Late_success_preserves_recommendation_and_event_without_a_reverse_comparison()
+    {
+        var userId = UserId.New();
+        var account = CreateAccount(userId);
+        var position = CreatePosition(account.Id);
+        var portfolio = PortfolioState.Create(
+            account.Id, [position],
+            new PortfolioCapitalState(1_000m, 800m, T0.AddMinutes(1), 1_000m),
+            T0.AddMinutes(1), TimeSpan.FromMinutes(10), positionsFullyReconciled: true);
+        await using (var setup = fixture.CreateContext())
+        {
+            await new ExchangeAccountRepository(setup).SaveAsync(userId, account, expectedVersion: null);
+            await new PositionRepository(setup).SaveAsync(userId, position, expectedVersion: null);
+            await new PortfolioStateRepository(setup).SaveAsync(userId, portfolio);
+        }
+
+        var results = new List<PositionEvaluationResult>();
+        foreach (var minute in new[] { 2, 4, 3, 5, 6 })
+        {
+            results.Add(await RunEvaluationAsync(
+                userId, position.Id, T0.AddMinutes(minute), context => new PositionEvaluationTransaction(context)));
+        }
+
+        Assert.All(results, result => Assert.Equal(PositionEvaluationOutcome.Succeeded, result.Outcome));
+        var ids = results.Select(result => result.Snapshot!.Assessment.Id).ToArray();
+        Assert.All(results, result => Assert.Equal(results[0].Snapshot!.Recommendation!.Id, result.Snapshot!.Recommendation!.Id));
+        await using var verification = fixture.CreateContext();
+        var store = new PositionAssessmentComparisonStore(verification, new PositionAssessmentRepository(verification));
+        for (var index = 1; index < ids.Length; index++)
+        {
+            var comparison = await store.GetAsync(userId, position.Id, ids[index]);
+            Assert.Equal(ids[index - 1], comparison!.PreviousAssessmentId);
+            Assert.All(comparison.Comparison.Fields.Skip(3), field =>
+                Assert.Equal(index is 2 or 3 ? AssessmentComparisonReason.LateEvaluation : null, field.Reason));
+        }
+
+        var events = await verification.OutboxMessages.Where(message =>
+            message.EventType == ApplicationEventTypes.PositionEvaluationUpdated).ToArrayAsync();
+        Assert.Equal(5, events.Count(message => BelongsToUser(message, userId)));
+    }
+
+    [Fact]
     public async Task Concurrent_evaluations_with_inverted_logical_time_return_concurrency_conflict_without_partial_state()
     {
         var userId = UserId.New();
@@ -752,6 +794,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             new PositionAssessmentService(),
             recommendationService,
             evaluationTransaction,
+            new PositionAssessmentComparisonStore(context, positionAssessmentRepository),
             new ApplicationEventOutbox(context),
             new PositionEvaluationPolicySettings(
                 PositionAssessmentRules.Default,

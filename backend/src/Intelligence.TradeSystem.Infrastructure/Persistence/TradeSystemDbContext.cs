@@ -33,6 +33,9 @@ public sealed class TradeSystemDbContext(DbContextOptions<TradeSystemDbContext> 
     public DbSet<ExchangeWalletObservationCursorEntity> ExchangeWalletObservationCursors =>
         Set<ExchangeWalletObservationCursorEntity>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasSequence<long>("position_assessment_write_order");
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TradeSystemDbContext).Assembly);
+    }
 }

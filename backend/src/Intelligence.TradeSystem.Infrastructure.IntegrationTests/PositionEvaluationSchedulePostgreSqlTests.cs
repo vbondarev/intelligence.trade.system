@@ -23,6 +23,36 @@ public sealed class PositionEvaluationSchedulePostgreSqlTests(PostgreSqlMigratio
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
 
     [Fact]
+    public async Task Comparison_migration_keeps_existing_assessments_without_write_order()
+    {
+        await WithDatabaseAsync(async (_, db) =>
+        {
+            await db.GetService<IMigrator>().MigrateAsync("20261207150541_AddPositionEvaluationSignals");
+            var account = AddAccount(db, UserId.New());
+            var position = AddPosition(db, account, 1);
+            await db.SaveChangesAsync();
+            var id = Guid.NewGuid();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO position_assessments (
+                    position_assessment_id, position_id, exchange_account_id, instrument_id,
+                    position_observed_at, portfolio_calculated_at, market_captured_at,
+                    rule_version, base_policy_configuration_version, base_policy_configuration_hash,
+                    policy_configuration_version, policy_configuration_hash,
+                    created_at, valid_until, portfolio_risk_decision)
+                SELECT {id}, position_id, exchange_account_id, instrument_id,
+                    {T0}, {T0}, {T0}, 'legacy', 'legacy', 'legacy', 'legacy', 'legacy',
+                    {T0}, {T0 + Interval}, 'Blocked'
+                FROM positions WHERE position_id = {position}
+                """);
+
+            await db.Database.MigrateAsync();
+            var assessment = await db.PositionAssessments.SingleAsync(row => row.Id == id);
+            Assert.Null(assessment.WriteOrder);
+            Assert.False(db.Database.HasPendingModelChanges());
+        });
+    }
+
+    [Fact]
     public async Task Existing_and_new_positions_are_discovered_in_bounded_pages_and_keep_history()
     {
         await WithDatabaseAsync(async (options, db) =>

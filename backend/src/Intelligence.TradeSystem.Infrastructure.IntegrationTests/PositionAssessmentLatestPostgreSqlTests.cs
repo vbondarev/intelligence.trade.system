@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using Intelligence.TradeSystem.Application.Concurrency;
 using Intelligence.TradeSystem.Application.Events;
+using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Decisions;
@@ -59,6 +60,84 @@ public sealed class PositionAssessmentLatestPostgreSqlTests(
         Assert.NotNull(latest);
         Assert.Equal(expectedId, latest!.Id.Value);
         Assert.Equal(tied.CreatedAt, latest.CreatedAt);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Comparison_baseline_includes_newest_write_of_an_older_api(int minuteOffset)
+    {
+        var account = CreateAccount(UserId.New());
+        var position = CreatePosition(account.Id);
+        var first = CreateAssessment(account, position, T0.AddMinutes(2));
+        var secondId = Guid.NewGuid();
+        var third = CreateAssessment(account, position, T0.AddMinutes(4));
+        var rules = AssessmentComparisonRules.From(PositionAssessmentRules.Default);
+
+        await using (var context = fixture.CreateContext())
+        {
+            await SaveAccountAndPosition(context, account, position);
+            var assessments = new PositionAssessmentRepository(context);
+            var store = new PositionAssessmentComparisonStore(context, assessments);
+            await new PositionEvaluationTransaction(context).ExecuteAsync(account.UserId, position.Id, async token =>
+            {
+                await assessments.SaveAsync(account.UserId, first, token);
+                await store.SaveAsync(account.UserId, position.Id, first.Id, new(null, new(rules, null, null, [])), token);
+            });
+
+            // Старая модель INSERT не знает о write_order.
+            await new PositionEvaluationTransaction(context).ExecuteAsync(account.UserId, position.Id, async token =>
+            {
+                await context.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO position_assessments (
+                        position_assessment_id, position_id, exchange_account_id, instrument_id,
+                        position_observed_at, portfolio_calculated_at, market_captured_at,
+                        rule_version, base_policy_configuration_version, base_policy_configuration_hash,
+                        policy_configuration_version, policy_configuration_hash, result_json,
+                        created_at, valid_until, portfolio_risk_decision)
+                    SELECT {secondId}, position_id, exchange_account_id, instrument_id,
+                        position_observed_at, portfolio_calculated_at, market_captured_at,
+                        rule_version, base_policy_configuration_version, base_policy_configuration_hash,
+                        policy_configuration_version, policy_configuration_hash, result_json,
+                        {first.CreatedAt.AddMinutes(minuteOffset)}, valid_until, portfolio_risk_decision
+                    FROM position_assessments WHERE position_assessment_id = {first.Id.Value}
+                    """, token);
+                var reasons = await context.PositionAssessmentReasons.AsNoTracking()
+                    .Where(reason => reason.PositionAssessmentId == first.Id.Value)
+                    .ToArrayAsync(token);
+                foreach (var reason in reasons)
+                {
+                    await context.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO position_assessment_reasons (position_assessment_id, sequence, reason_code)
+                        SELECT {secondId}, sequence, reason_code FROM position_assessment_reasons
+                        WHERE position_assessment_id = {first.Id.Value} AND sequence = {reason.Sequence}
+                        """, token);
+                }
+            });
+        }
+
+        await using (var context = fixture.CreateContext())
+        {
+            var assessments = new PositionAssessmentRepository(context);
+            var store = new PositionAssessmentComparisonStore(context, assessments);
+            await new PositionEvaluationTransaction(context).ExecuteAsync(account.UserId, position.Id, async token =>
+            {
+                var baseline = await store.GetBaselineAsync(account.UserId, position.Id, token);
+                Assert.Equal(secondId, baseline!.Assessment.Id.Value);
+                Assert.Equal(first.CreatedAt.AddMinutes(Math.Max(0, minuteOffset)), baseline.LatestCreatedAt);
+                await assessments.SaveAsync(account.UserId, third, token);
+                var document = new StoredPositionAssessmentComparison(baseline.Assessment.Id, new(rules, null, null, []));
+                await store.SaveAsync(account.UserId, position.Id, third.Id, document, token);
+                await store.SaveAsync(account.UserId, position.Id, third.Id, document, token);
+            });
+        }
+
+        await using var verification = fixture.CreateContext();
+        var persisted = new PositionAssessmentComparisonStore(verification, new PositionAssessmentRepository(verification));
+        var result = await persisted.GetAsync(account.UserId, position.Id, third.Id);
+        Assert.Equal(secondId, result!.PreviousAssessmentId!.Value.Value);
+        Assert.Null(await persisted.GetAsync(UserId.New(), position.Id, third.Id));
     }
 
     [Fact]

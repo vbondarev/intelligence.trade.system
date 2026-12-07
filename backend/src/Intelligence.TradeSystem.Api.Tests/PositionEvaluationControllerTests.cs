@@ -778,6 +778,7 @@ public sealed class PositionEvaluationControllerTests : IClassFixture<ApiWebAppl
             new PositionAssessmentService(),
             recommendationService ?? null!,
             new InlineEvaluationTransaction(),
+            new Mock<IPositionAssessmentComparisonStore>().Object,
             new InlineEvaluationOutbox(),
             new PositionEvaluationPolicySettings(
                 PositionAssessmentRules.Default,
