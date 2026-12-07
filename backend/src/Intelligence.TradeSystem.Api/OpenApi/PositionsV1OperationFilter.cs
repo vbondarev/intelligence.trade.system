@@ -134,9 +134,15 @@ internal sealed class PositionsV1OperationFilter : IOperationFilter
         itemSchema.Type = JsonSchemaType.String;
         itemSchema.Enum ??= [];
         itemSchema.Enum.Clear();
-        foreach (var value in new[] { "positionChange", "evaluation", "recommendation" })
+        foreach (var value in new[] { "positionChange", "evaluation", "recommendation", "monitoring" })
         {
             itemSchema.Enum.Add(JsonValue.Create(value)!);
+        }
+
+        if (type is OpenApiParameter typeParameter)
+        {
+            typeParameter.Description = "Без параметра выбираются positionChange, evaluation и recommendation. "
+                + "Для записей сопровождения явно добавьте type=monitoring.";
         }
     }
 

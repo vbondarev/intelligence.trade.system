@@ -38,6 +38,8 @@ public static class RealtimeServiceCollectionExtensions
         services.AddSingleton<IApplicationEventHandler<PositionEvaluationUpdatedEventV1>>(
             serviceProvider => serviceProvider.GetRequiredService<UserUpdatesApplicationEventHandler>());
 
+        services.AddScoped<IApplicationEventHandler<PositionMonitoringRecordedEventV1>, PositionMonitoringRecordedEventHandler>();
+
         return services;
     }
 }

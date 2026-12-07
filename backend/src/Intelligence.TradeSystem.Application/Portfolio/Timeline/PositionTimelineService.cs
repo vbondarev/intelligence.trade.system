@@ -20,6 +20,7 @@ public sealed class PositionTimelineService(IPositionTimelineReadStore store)
         var ordered = candidates.PositionChanges
             .Concat(candidates.Evaluations)
             .Concat(candidates.Recommendations)
+            .Concat(candidates.Monitoring)
             .OrderByDescending(item => item.OccurredAt)
             .ThenByDescending(item => GetTypeRank(item.Kind))
             .ThenByDescending(item => GetSourceId(item))
@@ -38,6 +39,7 @@ public sealed class PositionTimelineService(IPositionTimelineReadStore store)
 
     private static int GetTypeRank(PositionTimelineItemKind kind) => kind switch
     {
+        PositionTimelineItemKind.Monitoring => 40,
         PositionTimelineItemKind.Recommendation => 30,
         PositionTimelineItemKind.Evaluation => 20,
         PositionTimelineItemKind.PositionChange => 10,
@@ -46,6 +48,7 @@ public sealed class PositionTimelineService(IPositionTimelineReadStore store)
 
     private static Guid? GetSourceId(PositionTimelineItem item) => item.Kind switch
     {
+        PositionTimelineItemKind.Monitoring => item.Monitoring!.AssessmentId.Value,
         PositionTimelineItemKind.Recommendation => item.Recommendation!.Id.Value,
         PositionTimelineItemKind.Evaluation => item.Evaluation!.Id.Value,
         PositionTimelineItemKind.PositionChange => null,

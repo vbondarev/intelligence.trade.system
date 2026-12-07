@@ -407,7 +407,7 @@ export type PositionNotEvaluableReason =
   | 'portfolioInconsistent'
   | 'temporalInconsistency';
 
-export type PositionTimelineItemType = 'positionChange' | 'evaluation' | 'recommendation';
+export type PositionTimelineItemType = 'positionChange' | 'evaluation' | 'recommendation' | 'monitoring';
 
 export type PositionChangeKind =
   | 'new'
@@ -487,7 +487,38 @@ export interface PositionTimelineRecommendation {
   isLegacy: boolean;
 }
 
-/** Событие истории: заполнен ровно один payload, соответствующий `type`, остальные равны `null`. */
+export type PositionMonitoringChangeKind =
+  | 'recommendedAction'
+  | 'addDecision'
+  | 'recommendationPriority'
+  | 'trend'
+  | 'support'
+  | 'resistance'
+  | 'portfolioRisk'
+  | 'liquidation'
+  | 'openInterest'
+  | 'funding';
+
+export interface PositionMonitoringValue {
+  state: string;
+  value?: number | null;
+  observedAt?: string | null;
+  periodMinutes?: number | null;
+}
+
+export interface PositionMonitoringChange {
+  kind: PositionMonitoringChangeKind;
+  before: PositionMonitoringValue;
+  after: PositionMonitoringValue;
+}
+
+export interface PositionTimelineMonitoring {
+  assessmentId: string;
+  previousAssessmentId: string;
+  changes: PositionMonitoringChange[];
+}
+
+/** Содержимое записи определяется типом события. */
 export type PositionTimelineItem =
   | {
       type: 'positionChange';
@@ -509,6 +540,14 @@ export type PositionTimelineItem =
       positionChange: null;
       evaluation: null;
       recommendation: PositionTimelineRecommendation;
+    }
+  | {
+      type: 'monitoring';
+      occurredAt: string;
+      positionChange: null;
+      evaluation: null;
+      recommendation: null;
+      monitoring: PositionTimelineMonitoring;
     };
 
 export interface PositionTimelinePage {
@@ -519,7 +558,7 @@ export interface PositionTimelinePage {
 }
 
 export interface PositionTimelineQuery {
-  /** Непустой набор выбранных типов; все три типа означают отсутствие фильтра. */
+  /** Непустой набор выбранных типов. Новый тип передаётся явно. */
   types: readonly PositionTimelineItemType[];
   cursor?: string | null;
 }

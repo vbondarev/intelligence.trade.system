@@ -35,6 +35,7 @@ internal static class ApplicationEventHandlerDispatcher
                 serviceProvider,
                 value,
                 cancellationToken),
+            PositionMonitoringRecordedEventV1 value => DispatchTypedAsync(serviceProvider, value, cancellationToken),
             PositionEvaluationUpdatedEventV1 value => DispatchTypedAsync(
                 serviceProvider,
                 value,

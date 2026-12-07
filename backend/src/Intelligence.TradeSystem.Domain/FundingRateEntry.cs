@@ -26,4 +26,7 @@ public sealed record FundingRateEntry(
     /// Стандартное значение Bybit: <c>0.0001</c> (0.01%) каждые 8 часов.
     /// </summary>
     public decimal FundingRate { get; init; } = FundingRate;
+
+    /// <summary>Исходный ответ биржи явно содержит нулевую ставку финансирования.</summary>
+    public bool IsZeroConfirmed { get; init; }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Application.Market;
 using Moq;
@@ -96,6 +97,33 @@ public sealed class MarketSnapshotServiceTests
         result.Derivatives.OpenInterestChange4hPct.Should().Be(0m);
         result.Derivatives.LongRatio.Should().Be(0m);
         result.Derivatives.ShortRatio.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task BuildSnapshotAsync_Attaches_Monitoring_Evidence_Without_Changing_Public_Snapshot()
+    {
+        var current = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var collector = new Mock<IPublicMarketDataCollector>(MockBehavior.Strict);
+        collector.Setup(x => x.CollectAsync(ExchangeId.Bybit, "BTCUSDT", MarketCategory.Linear, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateCollectedData() with
+            {
+                OpenInterestEntries =
+                [
+                    new("BTCUSDT", MarketCategory.Linear, current.AddHours(-1), 100m),
+                    new("BTCUSDT", MarketCategory.Linear, current, 102m),
+                ],
+            });
+        var service = new MarketSnapshotService(collector.Object);
+
+        var result = await service.BuildSnapshotAsync(ExchangeId.Bybit, "BTCUSDT", MarketCategory.Linear);
+
+        (result.MarketMonitoringEvidence?.OpenInterest?.State).Should().Be("rising");
+        result.Derivatives.OpenInterestChange1hPct.Should().Be(2m);
+        using var serialized = JsonDocument.Parse(JsonSerializer.Serialize(result));
+        serialized.RootElement.TryGetProperty(nameof(result.MarketMonitoringEvidence), out _).Should().BeFalse();
+        collector.Verify(x => x.CollectAsync(ExchangeId.Bybit, "BTCUSDT", MarketCategory.Linear, It.IsAny<CancellationToken>()),
+            Times.Once);
+        collector.VerifyNoOtherCalls();
     }
 
     private static CollectedPublicMarketData CreateCollectedData() =>

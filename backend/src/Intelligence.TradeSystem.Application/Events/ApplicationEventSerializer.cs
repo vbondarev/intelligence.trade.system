@@ -48,6 +48,7 @@ public static class ApplicationEventSerializer
                 value.SchemaVersion,
                 value.OccurredAt,
                 value),
+            PositionMonitoringRecordedEventV1 value => Serialize(value.EventType, value.SchemaVersion, value.OccurredAt, value),
             PositionEvaluationUpdatedEventV1 value => Serialize(
                 value.EventType,
                 value.SchemaVersion,
@@ -83,6 +84,8 @@ public static class ApplicationEventSerializer
                 Deserialize<ExchangeAccountUpdatedEventV1>(eventType, schemaVersion, payload),
             (ApplicationEventTypes.PortfolioUpdated, ApplicationEventSchemaVersions.V1) =>
                 Deserialize<PortfolioUpdatedEventV1>(eventType, schemaVersion, payload),
+            (ApplicationEventTypes.PositionMonitoringRecorded, ApplicationEventSchemaVersions.V1) =>
+                Deserialize<PositionMonitoringRecordedEventV1>(eventType, schemaVersion, payload),
             (ApplicationEventTypes.PositionEvaluationUpdated, ApplicationEventSchemaVersions.V1) =>
                 Deserialize<PositionEvaluationUpdatedEventV1>(eventType, schemaVersion, payload),
             _ => throw new ApplicationEventSerializationException(
@@ -234,6 +237,20 @@ public static class ApplicationEventSerializer
                     value.UserId,
                     value.ExchangeAccountId,
                     "Portfolio updated event");
+                break;
+            case PositionMonitoringRecordedEventV1 value:
+                ValidateResourceEvent(value.EventType, value.SchemaVersion, value.UserId, value.PositionId,
+                    "Событие сопровождения позиции");
+                if (value.AssessmentId == Guid.Empty || value.PreviousAssessmentId == Guid.Empty ||
+                    value.AssessmentId == value.PreviousAssessmentId || value.Changes is not { Count: > 0 } ||
+                    value.Changes.Any(change => change is null || string.IsNullOrWhiteSpace(change.Kind) ||
+                        change.Before is null || string.IsNullOrWhiteSpace(change.Before.State) ||
+                        change.After is null || string.IsNullOrWhiteSpace(change.After.State)))
+                {
+                    throw new ApplicationEventSerializationException(
+                        "Событие сопровождения содержит некорректное сравнение.",
+                        value.EventType, value.SchemaVersion);
+                }
                 break;
             case PositionEvaluationUpdatedEventV1 value:
                 ValidateResourceEvent(

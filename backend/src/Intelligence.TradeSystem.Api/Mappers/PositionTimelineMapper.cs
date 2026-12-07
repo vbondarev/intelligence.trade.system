@@ -1,6 +1,7 @@
 using Intelligence.TradeSystem.Api.Contracts.V1.Common;
 using Intelligence.TradeSystem.Api.Contracts.V1.Positions;
 using Intelligence.TradeSystem.Api.Serialization;
+using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Application.Portfolio.Timeline;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
@@ -45,9 +46,32 @@ internal static class PositionTimelineMapper
             ToResponse(item.Recommendation
                 ?? throw new InvalidOperationException(
                     "A recommendation timeline item must contain a recommendation."))),
+        PositionTimelineItemKind.Monitoring => new(
+            PositionTimelineItemTypeV1.Monitoring,
+            item.OccurredAt,
+            null,
+            null,
+            null)
+        {
+            Monitoring = ToResponse(item.Monitoring
+                ?? throw new InvalidOperationException(
+                    "A monitoring timeline item must contain monitoring changes.")),
+        },
         _ => throw new InvalidOperationException(
             $"Unsupported timeline item kind '{item.Kind}'."),
     };
+
+    private static PositionTimelineMonitoringResponse ToResponse(PositionTimelineMonitoring monitoring) =>
+        new(
+            monitoring.AssessmentId.Value,
+            monitoring.PreviousAssessmentId.Value,
+            monitoring.Changes.Select(change => new PositionTimelineMonitoringChangeResponse(
+                change.Kind,
+                ToResponse(change.Before),
+                ToResponse(change.After))).ToArray());
+
+    private static PositionTimelineMonitoringValueResponse ToResponse(PositionMonitoringValue value) =>
+        new(value.State, value.Value, value.ObservedAt, value.PeriodMinutes);
 
     private static PositionTimelinePositionChangeResponse ToResponse(
         PositionTimelinePositionChange change) =>

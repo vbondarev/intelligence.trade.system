@@ -7,6 +7,7 @@ using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Mapping;
 using Microsoft.EntityFrameworkCore;
+using Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 
 namespace Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
 
@@ -50,7 +51,7 @@ internal sealed class PositionAssessmentComparisonStore(
             ? await GetHistoricalRecommendationAsync(owned, positionId, basis.Id, basis.CreatedAt, cancellationToken)
             : comparison.Comparison.PublishedRecommendation;
         return new(assessment, chronological.CreatedAt, comparison?.Comparison.Rules, recommendation,
-            comparison?.Comparison.MarketEvidence);
+            comparison?.Comparison.MarketEvidence, comparison?.MonitoringEvidence);
     }
 
     public async Task SaveAsync(
@@ -71,12 +72,19 @@ internal sealed class PositionAssessmentComparisonStore(
 
         var existing = await FindAsync(userId, positionId, assessmentId, cancellationToken);
         var resultJson = JsonSerializer.Serialize(comparison.Comparison, PositionAssessmentJson.Options);
+        var evidenceJson = comparison.MonitoringEvidence is { } evidence
+            ? JsonSerializer.Serialize(new MonitoringEvidenceDocument(SchemaVersion, evidence), PositionAssessmentJson.Options)
+            : null;
+        var changesJson = comparison.MonitoringChanges is { } changes
+            ? JsonSerializer.Serialize(changes, PositionAssessmentJson.Options)
+            : null;
         if (existing is not null)
         {
-            using var currentDocument = JsonDocument.Parse(resultJson);
-            using var storedDocument = JsonDocument.Parse(existing.ResultJson);
             if (existing.SchemaVersion != SchemaVersion || existing.PreviousAssessmentId != previousId ||
-                !JsonElement.DeepEquals(currentDocument.RootElement, storedDocument.RootElement))
+                existing.MonitoringOccurredAt != comparison.MonitoringOccurredAt ||
+                !JsonEquals(resultJson, existing.ResultJson) ||
+                !JsonEquals(evidenceJson, existing.MonitoringEvidenceJson) ||
+                !JsonEquals(changesJson, existing.MonitoringChangesJson))
             {
                 throw new ConcurrencyConflictException("The assessment already has a different comparison.");
             }
@@ -90,7 +98,10 @@ internal sealed class PositionAssessmentComparisonStore(
             PositionId = positionId.Value,
             PreviousAssessmentId = previousId,
             SchemaVersion = SchemaVersion,
-            ResultJson = resultJson
+            ResultJson = resultJson,
+            MonitoringEvidenceJson = evidenceJson,
+            MonitoringOccurredAt = comparison.MonitoringOccurredAt,
+            MonitoringChangesJson = changesJson
         });
         await dbContext.SaveChangesAsync(cancellationToken);
     }
@@ -161,6 +172,31 @@ internal sealed class PositionAssessmentComparisonStore(
 
         var document = JsonSerializer.Deserialize<PositionAssessmentComparison>(entity.ResultJson, PositionAssessmentJson.Options)
             ?? throw new InvalidOperationException("The saved assessment comparison is missing.");
-        return new(entity.PreviousAssessmentId is { } previous ? PositionAssessmentId.FromGuid(previous) : null, document);
+        var evidence = entity.MonitoringEvidenceJson is { } evidenceJson
+            ? JsonSerializer.Deserialize<MonitoringEvidenceDocument>(evidenceJson, PositionAssessmentJson.Options)
+            : null;
+        var changes = entity.MonitoringChangesJson is { } changesJson
+            ? JsonSerializer.Deserialize<PositionMonitoringChangesDocument>(changesJson, PositionAssessmentJson.Options)
+            : null;
+        if (evidence is { SchemaVersion: not SchemaVersion } ||
+            changes is { SchemaVersion: not PositionMonitoringChangesDocument.CurrentSchemaVersion })
+        {
+            throw new InvalidOperationException("Версия данных сопровождения оценки не поддерживается.");
+        }
+
+        return new(entity.PreviousAssessmentId is { } previous ? PositionAssessmentId.FromGuid(previous) : null,
+            document, evidence?.Evidence, entity.MonitoringOccurredAt, changes);
     }
+
+    private static bool JsonEquals(string? left, string? right)
+    {
+        if (left is null || right is null)
+            return left == right;
+
+        using var leftDocument = JsonDocument.Parse(left);
+        using var rightDocument = JsonDocument.Parse(right);
+        return JsonElement.DeepEquals(leftDocument.RootElement, rightDocument.RootElement);
+    }
+
+    private sealed record MonitoringEvidenceDocument(int SchemaVersion, PositionMonitoringMarketEvidence Evidence);
 }

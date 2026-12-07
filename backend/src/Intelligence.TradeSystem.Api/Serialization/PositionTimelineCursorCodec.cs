@@ -10,6 +10,7 @@ internal static class PositionTimelineCursorCodec
     private const byte PositionChangeRank = 10;
     private const byte EvaluationRank = 20;
     private const byte RecommendationRank = 30;
+    private const byte MonitoringRank = 40;
     private const int HeaderLength = 1 + sizeof(long) + sizeof(byte);
     private const int PositionChangeLength = HeaderLength + sizeof(int);
     private const int GuidLength = HeaderLength + 16;
@@ -78,6 +79,12 @@ internal static class PositionTimelineCursorCodec
                     occurredAt,
                     PositionTimelineItemKind.Recommendation,
                     out cursor);
+            case MonitoringRank when bytes.Length == GuidLength:
+                return TryCreateGuidCursor(
+                    bytes,
+                    occurredAt,
+                    PositionTimelineItemKind.Monitoring,
+                    out cursor);
             default:
                 return false;
         }
@@ -130,6 +137,7 @@ internal static class PositionTimelineCursorCodec
         PositionTimelineItemKind.PositionChange => PositionChangeRank,
         PositionTimelineItemKind.Evaluation => EvaluationRank,
         PositionTimelineItemKind.Recommendation => RecommendationRank,
+        PositionTimelineItemKind.Monitoring => MonitoringRank,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Timeline item kind must be defined."),
     };
 }

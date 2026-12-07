@@ -338,7 +338,7 @@ public sealed class V1OpenApiContractTests : IClassFixture<ApiWebApplicationFact
             .Single(parameter => parameter.GetProperty("name").GetString() == "type")
             .GetProperty("schema").GetProperty("items").GetProperty("enum")
             .EnumerateArray().Select(value => value.GetString())
-            .Should().BeEquivalentTo(["positionChange", "evaluation", "recommendation"]);
+            .Should().BeEquivalentTo(["positionChange", "evaluation", "recommendation", "monitoring"]);
 
         var cursorPageSchemaName = GetReferenceName(
             root.GetProperty("paths")

@@ -14,7 +14,9 @@ import {
 import {
   CHANGE_CAUSE_LABELS,
   CHANGE_KIND_LABELS,
+  MONITORING_FIELD_LABELS,
   TIMELINE_TYPE_LABELS,
+  formatMonitoringValue,
   formatTimelineTime,
   snapshotChanges,
   snapshotRows,
@@ -25,6 +27,7 @@ import type {
   AssessmentDataQuality,
   PositionTimelineEvaluation,
   PositionTimelineItem as TimelineItem,
+  PositionTimelineMonitoring,
   PositionTimelinePositionChange,
   PositionTimelineRecommendation,
 } from './positionTypes';
@@ -68,6 +71,7 @@ export function PositionTimelineItem({ item, settlementAsset, presentation }: Po
         />
       )}
       {item.type === 'evaluation' && <EvaluationDetails evaluation={item.evaluation} preview={Boolean(presentation)} />}
+      {item.type === 'monitoring' && <MonitoringDetails monitoring={item.monitoring} />}
       {item.type === 'recommendation' && (
         <RecommendationDetails
           recommendation={item.recommendation}
@@ -207,6 +211,27 @@ function ChangedValues({ change, settlementAsset }: { change: PositionTimelinePo
         ))}
       </tbody>
     </table>
+  );
+}
+
+function MonitoringDetails({ monitoring }: { monitoring: PositionTimelineMonitoring }) {
+  return (
+    <div className="position-timeline-body">
+      <table className="position-timeline-changes" aria-label="Изменения сопровождения">
+        <thead>
+          <tr><th scope="col">Показатель</th><th scope="col">До</th><th scope="col">После</th></tr>
+        </thead>
+        <tbody>
+          {monitoring.changes.map(({ kind, before, after }) => (
+            <tr key={kind}>
+              <th scope="row">{MONITORING_FIELD_LABELS[kind]}</th>
+              <td>{formatMonitoringValue(kind, before)}</td>
+              <td>{formatMonitoringValue(kind, after)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

@@ -19,6 +19,17 @@ public static class Program
             || !Guid.TryParse(Environment.GetEnvironmentVariable("REALTIME_E2E_ACCOUNT_ID"), out var accountId) || accountId == Guid.Empty)
             throw new InvalidOperationException("Требуются явные test UserId и ExchangeAccountId.");
         var scenario = Environment.GetEnvironmentVariable("REALTIME_E2E_SCENARIO") ?? "account";
+        if (scenario == "h04-monitoring")
+        {
+            var positionId = RequiredId("REALTIME_E2E_POSITION_ID");
+            var phase = Environment.GetEnvironmentVariable("REALTIME_E2E_PHASE");
+            var eventIds = (Environment.GetEnvironmentVariable("REALTIME_E2E_EVENT_IDS") ?? "")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(Guid.Parse).Distinct().ToArray();
+            if (eventIds.Contains(Guid.Empty)) throw new InvalidOperationException("ID события H-04 не может быть пустым.");
+            await new PositionMonitoringScenario(connection, userId, accountId, positionId).RunAsync(phase, eventIds);
+            return;
+        }
         if (scenario is not ("account" or "position")) throw new InvalidOperationException("Неизвестный сценарий.");
         if (scenario == "position")
         {

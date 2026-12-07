@@ -319,10 +319,19 @@ public sealed class PositionEvaluationService(
                     persistenceCancellationToken);
 
                 returnedRecommendation = recommendationResult.Recommendation;
-                await comparisonStore.SaveAsync(
-                    userId, positionId, persistedAssessment.Id,
-                    BuildComparison(baseline, persistedAssessment, input, recommendationResult),
+                var comparison = BuildComparison(baseline, persistedAssessment, input, recommendationResult);
+                await comparisonStore.SaveAsync(userId, positionId, persistedAssessment.Id, comparison,
                     persistenceCancellationToken);
+
+                if (comparison.MonitoringChanges is { } monitoring &&
+                    comparison.PreviousAssessmentId is { } previousAssessmentId)
+                {
+                    await applicationEventOutbox.AddAsync(
+                        new PositionMonitoringRecordedEventV1(
+                            Guid.NewGuid(), persistedAssessment.CreatedAt, userId.Value, positionId.Value,
+                            persistedAssessment.Id.Value, previousAssessmentId.Value, monitoring.Changes),
+                        persistenceCancellationToken);
+                }
 
                 await applicationEventOutbox.AddAsync(
                     new PositionEvaluationUpdatedEventV1(
@@ -378,6 +387,8 @@ public sealed class PositionEvaluationService(
         var marketEvidence = CaptureMarketEvidence(input, assessment);
         var returned = recommendation.Recommendation;
         var publishedState = returned is null ? baseline?.Recommendation : PublishedRecommendationState.From(returned);
+        var lateEvaluation = baseline is not null &&
+            (assessment.CreatedAt < baseline.LatestCreatedAt || baseline.Assessment.CreatedAt < baseline.LatestCreatedAt);
         IReadOnlyList<AssessmentFieldComparison> fields = baseline is null
             ? []
             : PositionAssessmentComparisonPolicy.Compare(
@@ -388,10 +399,20 @@ public sealed class PositionEvaluationService(
                 baseline.Recommendation,
                 publishedState,
                 recommendation.Kind == RecommendationApplicationResultKind.Published,
-                assessment.CreatedAt < baseline.LatestCreatedAt || baseline.Assessment.CreatedAt < baseline.LatestCreatedAt,
+                lateEvaluation,
                 baseline.MarketEvidence,
                 marketEvidence);
-        return new(baseline?.Assessment.Id, new(rules, publishedState, returned?.Id.Value, fields, marketEvidence));
+        var monitoringEvidence = input.MarketSnapshot.MarketMonitoringEvidence;
+        var comparableMarket = !lateEvaluation && baseline is not null &&
+            assessment.InputVersions.MarketCapturedAt > baseline.Assessment.InputVersions.MarketCapturedAt;
+        var monitoringChanges = PositionMonitoringChanges.Build(fields,
+            comparableMarket ? baseline?.MonitoringEvidence : null, monitoringEvidence);
+        return new(baseline?.Assessment.Id, new(rules, publishedState, returned?.Id.Value, fields, marketEvidence),
+            monitoringEvidence,
+            monitoringChanges.Count > 0 ? assessment.CreatedAt : null,
+            monitoringChanges.Count > 0
+                ? new(PositionMonitoringChangesDocument.CurrentSchemaVersion, monitoringChanges)
+                : null);
     }
 
     private static AssessmentMarketEvidence CaptureMarketEvidence(PositionAssessmentInput input, PositionAssessment assessment)

@@ -1,4 +1,6 @@
-﻿
+
+using System.Text.Json.Serialization;
+
 namespace Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 
 /// <summary>
@@ -18,6 +20,9 @@ public sealed record MarketSnapshot
     public required PriceSnapshot Price { get; init; }
 
     public required DerivativesSnapshot Derivatives { get; init; }
+
+    [JsonIgnore]
+    public PositionMonitoringMarketEvidence? MarketMonitoringEvidence { get; init; }
 
     public required OrderBookSnapshot OrderBook { get; init; }
 

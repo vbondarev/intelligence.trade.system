@@ -48,8 +48,8 @@ describe('positionTimelineFormatting', () => {
       'freshnessExpired',
       'observationRestored',
     ]);
-    expect(Object.keys(TIMELINE_TYPE_LABELS)).toEqual(['positionChange', 'evaluation', 'recommendation']);
-    expect(Object.keys(TIMELINE_FILTER_LABELS)).toEqual(['positionChange', 'evaluation', 'recommendation']);
+    expect(Object.keys(TIMELINE_TYPE_LABELS)).toEqual(['positionChange', 'evaluation', 'recommendation', 'monitoring']);
+    expect(Object.keys(TIMELINE_FILTER_LABELS)).toEqual(['positionChange', 'evaluation', 'recommendation', 'monitoring']);
   });
 
   it('builds stable event keys from the source identity, not from the position in the list', () => {

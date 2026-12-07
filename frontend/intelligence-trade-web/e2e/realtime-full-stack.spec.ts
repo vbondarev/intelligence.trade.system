@@ -123,7 +123,7 @@ test('пауза сохраняет снимок, пока реальный тр
   try {
     await page.goto('/app/settings/connections');
     await expect(account('initial')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.__realtimeTestSocket?.readyState)).toBe(WebSocket.OPEN);
+    await expect.poll(() => page.evaluate(() => window.__realtimeTestSocket?.readyState === WebSocket.OPEN)).toBe(true);
     const pause = page.getByRole('button', { name: 'Приостановить автообновление' });
     await pause.focus();
     await page.keyboard.press('Space');
@@ -322,4 +322,174 @@ test('позиция обновляется через outbox и восстан�
       positionPhase(userId, accountId, positionId, 'cleanup', randomUUID());
     }
   }
+});
+
+type MonitoringPhase = 'baseline' | 'transition' | 'recovery' | 'closed' | 'wait-processed' | 'cleanup';
+interface MonitoringPhaseResult {
+  assessmentId: string | null;
+  evaluationEventId: string | null;
+  eventIds: string[];
+}
+
+function runMonitoringPhase(
+  fixture: { userId: string; accountId: string; positionId: string },
+  phase: MonitoringPhase,
+  eventIds: readonly string[] = [],
+): MonitoringPhaseResult | undefined {
+  const args = [...composeArgs, 'run', '--rm', '--no-deps',
+    '-e', 'REALTIME_E2E_SCENARIO=h04-monitoring',
+    '-e', `REALTIME_E2E_USER_ID=${fixture.userId}`,
+    '-e', `REALTIME_E2E_ACCOUNT_ID=${fixture.accountId}`,
+    '-e', `REALTIME_E2E_POSITION_ID=${fixture.positionId}`,
+    '-e', `REALTIME_E2E_PHASE=${phase}`,
+    '-e', `REALTIME_E2E_EVENT_IDS=${eventIds.join(',')}`, 'realtime-e2e-driver'];
+  const output = execFileSync('docker', args, { cwd: repository, timeout: 120000, encoding: 'utf8', stdio: 'pipe' });
+  if (phase === 'wait-processed' || phase === 'cleanup') return undefined;
+  return JSON.parse(output) as MonitoringPhaseResult;
+}
+
+test('события сопровождения сохраняются после оценки, восстановления связи и закрытия позиции', async ({ page, context }) => {
+  test.skip(!enabled, 'Требуется disposable Compose с realtime E2E driver.');
+  test.setTimeout(300000);
+  await page.addInitScript(() => {
+    const Original = window.WebSocket;
+    class Tracked extends Original {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        if (String(url).includes('/bff/hubs/v1/updates')) window.__realtimeTestSocket = this;
+      }
+    }
+    window.WebSocket = Tracked;
+  });
+
+  let ready = 0;
+  const evaluationSignals: string[] = [];
+  const positionId = randomUUID();
+  const accountId = randomUUID();
+  const timelinePath = `/bff/me/positions/${positionId}/timeline`;
+  const positionPath = `/app/positions/${positionId}`;
+  page.on('websocket', (socket) => {
+    if (!socket.url().includes('/bff/hubs/v1/updates')) return;
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      if (payload.includes('bff.realtime.ready')) ready++;
+      if (payload.includes('evaluation.updated') && payload.includes(positionId)) evaluationSignals.push(payload);
+    });
+  });
+  // REST истории продолжает работать при недоступном текущем рыночном снимке.
+  await page.route(`**/bff/me/positions/${positionId}/market`, (route) => route.fulfill({
+    status: 503,
+    contentType: 'application/problem+json',
+    body: JSON.stringify({ title: 'Данные рынка недоступны', status: 503, code: 'market_data_unavailable' }),
+  }));
+
+  await loginThroughLanding(page);
+  const userId = await page.evaluate(async () => {
+    const session = await (await fetch('/bff/auth/session', { credentials: 'same-origin' })).json() as { user: { userId: string } };
+    return session.user.userId;
+  });
+  const fixture = { userId, positionId, accountId };
+  const createdEventIds: string[] = [];
+  let scenarioFailure: { error: unknown } | undefined;
+
+  function recordPhase(phase: 'baseline' | 'transition' | 'recovery' | 'closed'): MonitoringPhaseResult {
+    const result = runMonitoringPhase(fixture, phase);
+    if (!result) throw new Error(`Отсутствует результат фазы H-04: ${phase}.`);
+    createdEventIds.push(...result.eventIds);
+    return result;
+  }
+
+  const timeline = page.getByRole('region', { name: 'История позиции' });
+  const monitoringEvents = timeline.getByRole('article').filter({ hasText: 'Событие сопровождения' });
+  function nextTimelineRead() {
+    return page.waitForResponse((response) =>
+      response.request().method() === 'GET'
+      && new URL(response.url()).pathname === timelinePath
+      && response.ok()
+      && new URL(response.url()).searchParams.getAll('type').includes('monitoring'));
+  }
+  async function assertAssessmentIds(response: Awaited<ReturnType<typeof nextTimelineRead>>, ids: Array<string | null>) {
+    const body = await response.json() as { items: Array<{ type: string; monitoring?: { assessmentId: string } }> };
+    expect(body.items.filter((item) => item.type === 'monitoring').map((item) => item.monitoring?.assessmentId)).toEqual(ids);
+  }
+
+  try {
+    const baseline = recordPhase('baseline');
+    runMonitoringPhase(fixture, 'wait-processed', baseline.eventIds);
+    await page.goto(positionPath);
+    await expect.poll(() => page.evaluate(() => window.__realtimeTestSocket?.readyState === WebSocket.OPEN)).toBe(true);
+    const baselineRead = nextTimelineRead();
+    await page.getByRole('button', { name: 'История позиции' }).click();
+    await assertAssessmentIds(await baselineRead, []);
+    await expect(monitoringEvents).toHaveCount(0);
+
+    const transitionRead = nextTimelineRead();
+    const transition = recordPhase('transition');
+    expect(transition.evaluationEventId).toBeTruthy();
+    await expect.poll(() => evaluationSignals.some((signal) => signal.includes(transition.evaluationEventId!))).toBe(true);
+    await assertAssessmentIds(await transitionRead, [transition.assessmentId]);
+    await expect(monitoringEvents).toHaveCount(1);
+    await monitoringEvents.first().getByText('Подробности').click();
+    await expect(monitoringEvents.first().getByRole('row', { name: /Открытый интерес.*Нейтральное изменение.*Рост/ })).toBeVisible();
+
+    const filter = timeline.getByRole('checkbox', { name: 'События сопровождения' });
+    await filter.uncheck();
+    await expect(monitoringEvents).toHaveCount(0);
+    const selectedRead = nextTimelineRead();
+    await filter.check();
+    await assertAssessmentIds(await selectedRead, [transition.assessmentId]);
+    await expect(monitoringEvents).toHaveCount(1);
+
+    const readyBeforeRecovery = ready;
+    await context.setOffline(true);
+    await page.evaluate(async () => {
+      const socket = window.__realtimeTestSocket;
+      if (!socket) throw new Error('Realtime WebSocket отсутствует.');
+      if (socket.readyState === WebSocket.CLOSED) return;
+      await new Promise<void>((settled) => {
+        socket.addEventListener('close', () => settled(), { once: true });
+        socket.close();
+      });
+    });
+    expect(await page.evaluate(() => window.__realtimeTestSocket?.readyState === WebSocket.CLOSED)).toBe(true);
+    const recovered = recordPhase('recovery');
+    if (!recovered.evaluationEventId) throw new Error('Оценка восстановления не создала событие.');
+    runMonitoringPhase(fixture, 'wait-processed', [recovered.evaluationEventId]);
+    expect(evaluationSignals.some((signal) => signal.includes(recovered.evaluationEventId!))).toBe(false);
+    await expect(monitoringEvents).toHaveCount(1);
+
+    const recoveredRead = nextTimelineRead();
+    await context.setOffline(false);
+    await expect.poll(() => ready, { timeout: 45000 }).toBeGreaterThan(readyBeforeRecovery);
+    await assertAssessmentIds(await recoveredRead, [recovered.assessmentId, transition.assessmentId]);
+    await expect(monitoringEvents).toHaveCount(2);
+    await monitoringEvents.first().getByText('Подробности').click();
+    await expect(monitoringEvents.first().getByRole('row', { name: /Открытый интерес.*Рост.*Снижение/ })).toBeVisible();
+
+    const closed = recordPhase('closed');
+    runMonitoringPhase(fixture, 'wait-processed', closed.eventIds);
+    await page.goto(positionPath);
+    const closedRead = nextTimelineRead();
+    await page.getByRole('button', { name: 'История позиции' }).click();
+    await assertAssessmentIds(await closedRead, [recovered.assessmentId, transition.assessmentId]);
+    await expect(timeline.getByRole('heading', { name: 'Позиция закрыта' })).toBeVisible();
+    await expect(monitoringEvents).toHaveCount(2);
+
+    runMonitoringPhase(fixture, 'wait-processed', createdEventIds);
+  } catch (error) {
+    scenarioFailure = { error };
+  } finally {
+    try {
+      await context.setOffline(false);
+    } catch (error) {
+      scenarioFailure ??= { error };
+    }
+    try {
+      runMonitoringPhase(fixture, 'cleanup', createdEventIds);
+    } catch (error) {
+      scenarioFailure ??= { error };
+      test.info().annotations.push({ type: 'fixture', description: 'Не удалось очистить тестовые данные H-04.' });
+    }
+  }
+  if (scenarioFailure) throw scenarioFailure.error;
 });

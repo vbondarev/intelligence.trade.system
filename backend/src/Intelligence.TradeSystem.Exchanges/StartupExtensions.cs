@@ -10,11 +10,14 @@ using Intelligence.TradeSystem.Exchanges.Bybit.Public;
 using Intelligence.TradeSystem.Exchanges.Bybit.Realtime;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Intelligence.TradeSystem.Exchanges;
 
 public static class StartupExtensions
 {
+    private const string DerivativesHistoryClientKey = "DerivativesHistory";
+
     public static IServiceCollection AddBybitExchange(this IServiceCollection services)
     {
         services.AddSingleton<BybitPrivateAccountProviderFactory>();
@@ -33,7 +36,12 @@ public static class StartupExtensions
             serviceProvider => serviceProvider.GetRequiredService<BybitPublicMarkPriceProvider>());
         services.AddScoped<IBybitRestClient>(serviceProvider =>
             BybitClientFactory.CreatePublicClient());
-        services.AddScoped<BybitPublicMarketProvider>();
+        services.AddKeyedScoped<IBybitRestClient>(DerivativesHistoryClientKey, (_, _) =>
+            BybitClientFactory.CreatePublicDerivativesHistoryClient());
+        services.AddScoped(serviceProvider => new BybitPublicMarketProvider(
+            serviceProvider.GetRequiredService<IBybitRestClient>(),
+            serviceProvider.GetRequiredKeyedService<IBybitRestClient>(DerivativesHistoryClientKey),
+            serviceProvider.GetRequiredService<ILogger<BybitPublicMarketProvider>>()));
         services.AddScoped<IMarketDataProvider>(serviceProvider => serviceProvider.GetRequiredService<BybitPublicMarketProvider>());
         services.AddScoped<IDerivativesDataProvider>(serviceProvider => serviceProvider.GetRequiredService<BybitPublicMarketProvider>());
 

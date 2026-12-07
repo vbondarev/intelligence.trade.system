@@ -11,6 +11,7 @@ import {
   NEW_POSITION_CHANGE,
   POSITION_ID,
   TIMELINE_EVALUATION,
+  TIMELINE_MONITORING,
   TIMELINE_RECOMMENDATION,
   continuationTimelinePage,
   emptyTimelinePage,
@@ -39,12 +40,14 @@ vi.mock('../realtime/useRealtimeInvalidation', async () => {
 });
 import type { PositionAssessment, PositionTimelinePage } from './positionTypes';
 
-const BASE = `/bff/me/positions/${POSITION_ID}/timeline?pageSize=25`;
+const UNFILTERED_URL = `/bff/me/positions/${POSITION_ID}/timeline?pageSize=25`;
+const BASE = `${UNFILTERED_URL}&type=positionChange&type=evaluation&type=recommendation&type=monitoring`;
 const FIRST_CURSOR = 'cursor+page/2==';
-const timelineRequestUrl = (query = '') => `${BASE}${query}`;
+const timelineRequestUrl = (query: string) => `${UNFILTERED_URL}${query}`;
 const cursorQuery = (cursor: string) => `&cursor=${encodeURIComponent(cursor)}`;
-const MORE_URL = timelineRequestUrl(cursorQuery(FIRST_CURSOR));
-const WITHOUT_POSITION_CHANGES_URL = timelineRequestUrl('&type=evaluation&type=recommendation');
+const MORE_URL = `${BASE}${cursorQuery(FIRST_CURSOR)}`;
+const WITHOUT_POSITION_CHANGES_URL = timelineRequestUrl('&type=evaluation&type=recommendation&type=monitoring');
+const EVALUATIONS_AND_MONITORING_URL = timelineRequestUrl('&type=evaluation&type=monitoring');
 const EVALUATIONS_ONLY_URL = timelineRequestUrl('&type=evaluation');
 
 function problem(status: number, code: string): Response {
@@ -779,10 +782,30 @@ describe('PositionTimeline pagination', () => {
 });
 
 describe('PositionTimeline filters', () => {
+  it('shows grouped monitoring changes and reloads after an evaluation invalidation', async () => {
+    const { requests } = renderTimeline({
+      [BASE]: sequence(page(emptyTimelinePage()), page(timelinePageFixture([TIMELINE_MONITORING]))),
+    });
+    await userEvent.click(toggle());
+    expect(await screen.findByText('В истории позиции пока нет событий.')).toBeVisible();
+
+    await act(async () => emitRealtime({ type: 'evaluation.updated', positionId: POSITION_ID }));
+    await findEvents(1);
+    expect(filter('События сопровождения')).toBeChecked();
+    const event = events()[0]!;
+    expect(within(event).getByText('Событие сопровождения')).toBeVisible();
+    await userEvent.click(within(event).getByText('Подробности'));
+    const changes = within(event).getByRole('table', { name: 'Изменения сопровождения' });
+    expect(within(changes).getByRole('row', { name: /Открытый интерес.*Нейтральное изменение.*Рост.*2,00 %/ })).toBeVisible();
+    expect(within(changes).getByRole('row', { name: /Ставка финансирования.*0,2 % за 240 мин/ })).toBeVisible();
+    expect(requestUrls(requests)).toEqual([BASE, BASE]);
+  });
+
   it('requests only the selected types and keeps at least one type selected', async () => {
     const { requests } = renderTimeline({
       [BASE]: page(firstTimelinePage()),
       [WITHOUT_POSITION_CHANGES_URL]: page(timelinePageFixture([TIMELINE_RECOMMENDATION, TIMELINE_EVALUATION])),
+      [EVALUATIONS_AND_MONITORING_URL]: page(timelinePageFixture([TIMELINE_EVALUATION])),
       [EVALUATIONS_ONLY_URL]: page(timelinePageFixture([TIMELINE_EVALUATION])),
     });
     await userEvent.click(toggle());
@@ -795,14 +818,16 @@ describe('PositionTimeline filters', () => {
     await findEvents(2);
     await userEvent.click(filter('Рекомендации'));
     await findEvents(1);
+    await userEvent.click(filter('События сопровождения'));
+    await findEvents(1);
 
-    expect(requestUrls(requests)).toEqual([BASE, WITHOUT_POSITION_CHANGES_URL, EVALUATIONS_ONLY_URL]);
+    expect(requestUrls(requests)).toEqual([BASE, WITHOUT_POSITION_CHANGES_URL, EVALUATIONS_AND_MONITORING_URL, EVALUATIONS_ONLY_URL]);
     expect(filter('Оценки')).toBeChecked();
     expect(filter('Оценки')).toBeDisabled();
     expect(filter('Изменения позиции')).toBeEnabled();
 
     await userEvent.click(filter('Оценки'));
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     expect(filter('Оценки')).toBeChecked();
   });
 
@@ -868,7 +893,7 @@ describe('PositionTimeline refresh', () => {
     const { requests } = renderTimeline({
       [BASE]: sequence(page(firstTimelinePage()), page(freshFirst)),
       [MORE_URL]: page(continuationTimelinePage()),
-      [timelineRequestUrl(cursorQuery('fresh/2'))]: page(continuationTimelinePage()),
+      [`${BASE}${cursorQuery('fresh/2')}`]: page(continuationTimelinePage()),
     });
     await userEvent.click(toggle());
     await findEvents(3);
@@ -881,7 +906,7 @@ describe('PositionTimeline refresh', () => {
     expect(within(articles[0]!).getByRole('heading', { level: 3 })).toHaveTextContent('Позиция закрыта');
     await userEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
     await findEvents(6);
-    expect(requestUrls(requests)).toEqual([BASE, MORE_URL, BASE, timelineRequestUrl(cursorQuery('fresh/2'))]);
+    expect(requestUrls(requests)).toEqual([BASE, MORE_URL, BASE, `${BASE}${cursorQuery('fresh/2')}`]);
   });
 
   it('keeps the previously loaded history on a refresh error and does not continue the old cursor', async () => {
@@ -936,7 +961,7 @@ describe('PositionTimeline session end', () => {
     expect(screen.queryByRole('button', { name: 'Обновить' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Повторить/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).not.toBeInTheDocument();
-    for (const name of ['Изменения позиции', 'Оценки', 'Рекомендации']) {
+    for (const name of ['Изменения позиции', 'Оценки', 'Рекомендации', 'События сопровождения']) {
       expect(filter(name)).toBeDisabled();
     }
   };

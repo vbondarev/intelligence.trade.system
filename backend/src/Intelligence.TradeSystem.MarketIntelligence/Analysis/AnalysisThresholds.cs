@@ -16,6 +16,8 @@ internal static class AnalysisThresholds
     /// </summary>
     internal const decimal FundingExtremeThreshold = 0.001m;
 
+    internal const decimal OpenInterestTrendThresholdPct = 1m;
+
     /// <summary>
     /// Доля невалидных свечей (от общего числа входных), при превышении которой
     /// добавляется диагностика <c>kline.highViolationRate</c>.

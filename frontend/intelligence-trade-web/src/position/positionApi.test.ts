@@ -5,6 +5,7 @@ import {
   NEW_POSITION_CHANGE,
   POSITION_ID,
   TIMELINE_EVALUATION,
+  TIMELINE_MONITORING,
   TIMELINE_RECOMMENDATION,
   candlesFixture,
   emptyTimelinePage,
@@ -237,7 +238,9 @@ describe('positionApi timeline', () => {
   const TIMELINE_URL = `${ITEM_URL}/timeline?pageSize=25`;
 
   it.each<[string, PositionTimelineItemType[], string | null, string]>([
-    ['all types without type filter', ALL, null, 'pageSize=25'],
+    ['all legacy types without a type filter', ALL, null, 'pageSize=25'],
+    ['all types explicitly opting in', ['monitoring', ...ALL], null, 'pageSize=25&type=positionChange&type=evaluation&type=recommendation&type=monitoring'],
+    ['monitoring only with a cursor', ['monitoring'], 'next', 'pageSize=25&type=monitoring&cursor=next'],
     ['all types in any order', ['recommendation', 'positionChange', 'evaluation'], null, 'pageSize=25'],
     ['one type', ['evaluation'], null, 'pageSize=25&type=evaluation'],
     ['two types in fixed order', ['recommendation', 'positionChange'], null, 'pageSize=25&type=positionChange&type=recommendation'],
@@ -286,6 +289,14 @@ describe('positionApi timeline', () => {
     await expect(getPositionTimeline(POSITION_ID, { types: ALL })).resolves.toEqual(page);
   });
 
+  it('reads a mixed page with opt-in monitoring and legacy events', async () => {
+    const types = [...ALL, 'monitoring'] as const;
+    const page = timelinePageFixture([TIMELINE_MONITORING, TIMELINE_RECOMMENDATION, TIMELINE_EVALUATION]);
+    mockFetch({ [timelineUrl(POSITION_ID, { types })]: () => jsonResponse(page) });
+
+    await expect(getPositionTimeline(POSITION_ID, { types })).resolves.toEqual(page);
+  });
+
   it('accepts an empty last page', async () => {
     mockFetch({ [TIMELINE_URL]: () => jsonResponse(emptyTimelinePage()) });
 
@@ -293,12 +304,24 @@ describe('positionApi timeline', () => {
   });
 
   const withItem = (item: unknown) => ({ items: [item], nextCursor: null, hasMore: false });
+  const withMonitoringChanges = (changes: unknown[]) => withItem({
+    ...TIMELINE_MONITORING,
+    monitoring: { ...TIMELINE_MONITORING.monitoring, changes },
+  });
+  const marketChange = TIMELINE_MONITORING.monitoring.changes[0]!;
+  const fundingChange = TIMELINE_MONITORING.monitoring.changes[1]!;
   it.each<[string, unknown]>([
     ['items that are not an array', { items: null, nextCursor: null, hasMore: false }],
     ['unknown item type', withItem({ ...TIMELINE_EVALUATION, type: 'orderExecution' })],
     ['payload of another type', withItem({ ...TIMELINE_EVALUATION, type: 'recommendation' })],
     ['second non-null payload', withItem({ ...TIMELINE_EVALUATION, recommendation: TIMELINE_RECOMMENDATION.recommendation })],
     ['missing payload', withItem({ ...TIMELINE_EVALUATION, evaluation: null })],
+    ['empty monitoring change list', withMonitoringChanges([])],
+    ['duplicate monitoring change', withMonitoringChanges([marketChange, marketChange])],
+    ['unknown monitoring state', withMonitoringChanges([{ ...marketChange, after: { ...marketChange.after, state: 'unknown' } }])],
+    ['missing market observation', withMonitoringChanges([{ ...marketChange, after: { state: 'rising', value: 2 } }])],
+    ['missing funding period', withMonitoringChanges([{ ...fundingChange, after: { ...fundingChange.after, periodMinutes: null } }])],
+    ['second monitoring payload', withItem({ ...TIMELINE_MONITORING, evaluation: TIMELINE_EVALUATION.evaluation })],
     ['unknown change kind', withItem({ ...NEW_POSITION_CHANGE, positionChange: { ...NEW_POSITION_CHANGE.positionChange, kind: 'filled' } })],
     ['unknown change cause', withItem({ ...NEW_POSITION_CHANGE, positionChange: { ...NEW_POSITION_CHANGE.positionChange, cause: 'orderFill' } })],
     [
