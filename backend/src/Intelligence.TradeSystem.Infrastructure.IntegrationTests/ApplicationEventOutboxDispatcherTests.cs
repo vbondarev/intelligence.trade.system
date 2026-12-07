@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Intelligence.TradeSystem.Application.Events;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Snapshots;
@@ -227,6 +228,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
         var accountEvents = new List<ExchangeAccountUpdatedEventV1>();
         var portfolioEvents = new List<PortfolioUpdatedEventV1>();
         var evaluationEvents = new List<PositionEvaluationUpdatedEventV1>();
+        var monitoringEvents = new List<PositionMonitoringRecordedEventV1>();
         using var fixture = CreateDispatcher(
             store,
             handler: new RecordingEventHandler<PositionOpenedEventV1>(openedEvents),
@@ -235,7 +237,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
             degradedHandler: new RecordingEventHandler<ExchangeAccountSyncDegradedEventV1>(degradedEvents),
             accountHandler: new RecordingEventHandler<ExchangeAccountUpdatedEventV1>(accountEvents),
             portfolioHandler: new RecordingEventHandler<PortfolioUpdatedEventV1>(portfolioEvents),
-            evaluationHandler: new RecordingEventHandler<PositionEvaluationUpdatedEventV1>(evaluationEvents));
+            evaluationHandler: new RecordingEventHandler<PositionEvaluationUpdatedEventV1>(evaluationEvents),
+            monitoringHandler: new RecordingEventHandler<PositionMonitoringRecordedEventV1>(monitoringEvents));
         var userId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
         var positionId = Guid.NewGuid();
@@ -256,6 +259,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
             new ExchangeAccountUpdatedEventV1(Guid.NewGuid(), occurredAt, userId, accountId),
             new PortfolioUpdatedEventV1(Guid.NewGuid(), occurredAt, userId, accountId),
             new PositionEvaluationUpdatedEventV1(Guid.NewGuid(), occurredAt, userId, positionId),
+            new PositionMonitoringRecordedEventV1(Guid.NewGuid(), occurredAt, userId, positionId,
+                Guid.NewGuid(), Guid.NewGuid(), [new("funding", new("neutral"), new("positiveExtreme"))]),
         ];
 
         await fixture.Worker.DispatchBatchAsync(
@@ -278,7 +283,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
         Assert.Single(accountEvents);
         Assert.Single(portfolioEvents);
         Assert.Single(evaluationEvents);
-        Assert.Equal(7, store.Processed.Count);
+        Assert.Equal("funding", Assert.Single(Assert.Single(monitoringEvents).Changes).Kind);
+        Assert.Equal(events.Select(item => item.EventId).Order(), store.Processed.Select(item => item.EventId).Order());
     }
 
     private static DispatcherFixture CreateDispatcher(
@@ -289,7 +295,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
         IApplicationEventHandler<ExchangeAccountSyncDegradedEventV1>? degradedHandler = null,
         IApplicationEventHandler<ExchangeAccountUpdatedEventV1>? accountHandler = null,
         IApplicationEventHandler<PortfolioUpdatedEventV1>? portfolioHandler = null,
-        IApplicationEventHandler<PositionEvaluationUpdatedEventV1>? evaluationHandler = null)
+        IApplicationEventHandler<PositionEvaluationUpdatedEventV1>? evaluationHandler = null,
+        IApplicationEventHandler<PositionMonitoringRecordedEventV1>? monitoringHandler = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IOutboxMessageStore>(store);
@@ -320,6 +327,10 @@ public sealed class ApplicationEventOutboxDispatcherTests
         if (evaluationHandler is not null)
         {
             services.AddSingleton<IApplicationEventHandler<PositionEvaluationUpdatedEventV1>>(evaluationHandler);
+        }
+        if (monitoringHandler is not null)
+        {
+            services.AddSingleton<IApplicationEventHandler<PositionMonitoringRecordedEventV1>>(monitoringHandler);
         }
 
         var provider = services.BuildServiceProvider();
@@ -562,8 +573,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
 
     private sealed class InMemoryOutboxStore : IOutboxMessageStore
     {
-        public List<OutboxMessageClaim> Processed { get; } = [];
-        public List<OutboxMessageClaim> Retries { get; } = [];
+        public ConcurrentQueue<OutboxMessageClaim> Processed { get; } = new();
+        public ConcurrentQueue<OutboxMessageClaim> Retries { get; } = new();
         public bool MarkProcessedResult { get; set; } = true;
 
         public Task<IReadOnlyList<OutboxMessageClaim>> ClaimAsync(
@@ -580,7 +591,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
             CancellationToken cancellationToken = default)
         {
             if (MarkProcessedResult)
-                Processed.Add(claim);
+                Processed.Enqueue(claim);
             return Task.FromResult(MarkProcessedResult);
         }
 
@@ -589,7 +600,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
             DateTimeOffset nextAttemptAt,
             CancellationToken cancellationToken = default)
         {
-            Retries.Add(claim);
+            Retries.Enqueue(claim);
             return Task.FromResult(true);
         }
     }
