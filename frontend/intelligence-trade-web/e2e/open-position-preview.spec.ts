@@ -401,9 +401,10 @@ test('история сохраняет фокус при пустом филь�
     const url = new URL(route.request().url());
     requests.push(url);
     const types = url.searchParams.getAll('type');
-    const isFiltered = types.length !== 4;
-    const items = isFiltered ? [] : [url.searchParams.has('cursor') ? next : updated];
-    return route.fulfill({ json: timelinePageFixture(items, isFiltered || url.searchParams.has('cursor') ? null : cursor) });
+    const includesPositionChanges = types.length === 0 || types.includes('positionChange');
+    const isContinuation = url.searchParams.has('cursor');
+    const items = includesPositionChanges ? [isContinuation ? next : updated] : [];
+    return route.fulfill({ json: timelinePageFixture(items, includesPositionChanges && !isContinuation ? cursor : null) });
   });
   await loginThroughLanding(page);
   await page.getByRole('link', { name: /^BTCUSDT/ }).click();
