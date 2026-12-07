@@ -198,6 +198,45 @@ public sealed class PositionEvaluationSchedulePostgreSqlTests(PostgreSqlMigratio
         });
     }
 
+    [Fact]
+    public async Task Early_and_reserve_claims_share_lease_and_keep_reserve_after_early_failure()
+    {
+        await WithDatabaseAsync(async (options, db) =>
+        {
+            await db.Database.MigrateAsync();
+            var account = AddAccount(db, UserId.New());
+            var planned = AddPosition(db, account, 1);
+            var eligibleEarly = AddPosition(db, account, 2);
+            await db.SaveChangesAsync();
+            var clock = new TestClock(T0);
+            var store = new PositionEvaluationScheduleStore(db, clock);
+            await store.DiscoverAsync(null, 10, Interval, default);
+            await db.PositionEvaluationSchedules.Where(row => row.PositionId == planned)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.NextCheckAt, T0));
+            db.PositionEvaluationSignals.Add(new PositionEvaluationSignalEntity
+            {
+                PositionId = eligibleEarly,
+                LifecycleSeen = 1,
+                LifecycleRequestedAt = T0,
+            });
+            await db.SaveChangesAsync();
+
+            var scheduled = Assert.IsType<PositionEvaluationLease>(await store.ClaimAsync(LeaseDuration, default));
+            Assert.Equal(planned, scheduled.PositionId.Value);
+            var early = Assert.IsType<PositionEvaluationLease>(await store.ClaimAsync(LeaseDuration, default, early: true));
+            Assert.Equal(eligibleEarly, early.PositionId.Value);
+            await using var other = new TradeSystemDbContext(options);
+            Assert.Null(await new PositionEvaluationScheduleStore(other, clock).ClaimAsync(LeaseDuration, default, early: true));
+
+            Assert.True(await store.FinishAsync(early, Interval, excluded: false, default));
+            var row = await db.PositionEvaluationSchedules.AsNoTracking().SingleAsync(r => r.PositionId == eligibleEarly);
+            Assert.Equal(T0 + Interval, row.NextCheckAt);
+            Assert.Equal(T0, row.LastCheckedAt);
+            Assert.Null(row.LastSucceededAt);
+            Assert.Null(row.LeaseToken);
+        });
+    }
+
     private async Task WithDatabaseAsync(Func<DbContextOptions<TradeSystemDbContext>, TradeSystemDbContext, Task> action)
     {
         var name = $"schedule_{Guid.NewGuid():N}";

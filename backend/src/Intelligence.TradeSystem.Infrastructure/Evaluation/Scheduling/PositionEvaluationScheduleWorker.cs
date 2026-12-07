@@ -16,6 +16,8 @@ internal sealed partial class PositionEvaluationScheduleWorker(
 {
     private readonly PositionEvaluationScheduleOptions settings = options.Value;
     private Guid? discoveryCursor;
+    private Guid? marketCursor;
+    private bool preferSingleEarly;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -46,32 +48,65 @@ internal sealed partial class PositionEvaluationScheduleWorker(
 
     internal async Task SweepAsync(CancellationToken stoppingToken)
     {
-        await using (var scope = scopeFactory.CreateAsyncScope())
+        if (settings.EarlyTriggersEnabled)
         {
-            discoveryCursor = await scope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>()
-                .DiscoverAsync(discoveryCursor, settings.DiscoveryBatchSize, settings.Interval, stoppingToken);
+            await PrepareAsync<PositionEvaluationScheduleStore>(DiscoverAsync, stoppingToken);
+            await PrepareAsync<PositionEvaluationSignalStore>((store, ct) => store.SeedRecommendationSchedulesAsync(ct), stoppingToken);
+            await PrepareAsync<PositionEvaluationSignalStore>((store, ct) => store.ProcessPortfolioPageAsync(ct), stoppingToken);
+            await PrepareAsync<PositionEvaluationSignalStore>(async (store, ct) =>
+                marketCursor = await store.ReadMarketPageAsync(marketCursor, ct), stoppingToken);
+        }
+        else
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            await DiscoverAsync(scope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>(), stoppingToken);
         }
 
         var completed = 0;
         var claimed = 0;
+        var preferEarly = settings.MaxChecksPerSweep == 1 && preferSingleEarly;
+        preferSingleEarly = !preferSingleEarly;
         for (; claimed < settings.MaxChecksPerSweep; claimed++)
         {
             stoppingToken.ThrowIfCancellationRequested();
+            var early = settings.EarlyTriggersEnabled && preferEarly;
             PositionEvaluationLease? lease;
             await using (var scope = scopeFactory.CreateAsyncScope())
             {
-                lease = await scope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>()
-                    .ClaimAsync(settings.LeaseDuration, stoppingToken);
+                var store = scope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>();
+                lease = await store.ClaimAsync(settings.LeaseDuration, stoppingToken, early);
+                if (lease is null && settings.EarlyTriggersEnabled)
+                    lease = await store.ClaimAsync(settings.LeaseDuration, stoppingToken, !early);
             }
 
             if (lease is null)
                 break;
 
+            preferEarly = !lease.Early;
             if (await ExecuteAttemptAsync(lease, stoppingToken))
                 completed++;
         }
 
         LogSweepCompleted(logger, claimed, completed);
+    }
+
+    private async Task DiscoverAsync(PositionEvaluationScheduleStore store, CancellationToken stoppingToken) =>
+        discoveryCursor = await store.DiscoverAsync(discoveryCursor, settings.DiscoveryBatchSize, settings.Interval, stoppingToken);
+
+    private async Task PrepareAsync<TStore>(Func<TStore, CancellationToken, Task> operation, CancellationToken stoppingToken)
+        where TStore : notnull
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5), timeProvider);
+        using var prepare = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, stoppingToken);
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            await operation(scope.ServiceProvider.GetRequiredService<TStore>(), prepare.Token);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            LogSweepFailed(logger, exception.GetType().Name);
+        }
     }
 
     private async Task<bool> ExecuteAttemptAsync(PositionEvaluationLease lease, CancellationToken stoppingToken)
@@ -106,7 +141,7 @@ internal sealed partial class PositionEvaluationScheduleWorker(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var recorded = await scope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>()
-                .FinishAsync(lease, settings.Interval, excluded, write.Token);
+                .FinishAsync(lease, settings.Interval, excluded || (lease.Early && !lease.Started), write.Token);
 
             if (!recorded)
                 LogCompletionSkipped(logger);

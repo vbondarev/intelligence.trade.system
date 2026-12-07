@@ -4,6 +4,8 @@ using Intelligence.TradeSystem.Application.Events;
 using Intelligence.TradeSystem.Application.Market;
 using Intelligence.TradeSystem.Application.Time;
 using Intelligence.TradeSystem.Domain;
+using Intelligence.TradeSystem.Domain.Assessments;
+using Intelligence.TradeSystem.Domain.Portfolio;
 using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Domain.Recommendations;
 using Intelligence.TradeSystem.Infrastructure;
@@ -265,20 +267,30 @@ public sealed partial class AuthenticationIntegrationTests
     }
 
     private Task WithScheduleRegressionAsync(
-        Func<ScheduleRegression, Task> scenario, CommitAcknowledgementFault? acknowledgement = null) =>
+        Func<ScheduleRegression, Task> scenario, CommitAcknowledgementFault? acknowledgement = null, bool earlyTriggers = false) =>
         Fixture.WithIsolatedBusinessDatabaseAsync(async connectionString =>
         {
             var now = TimestampCanonicalizer.ToUtcMicroseconds(DateTimeOffset.UtcNow);
             var options = new DbContextOptionsBuilder<TradeSystemDbContext>().UseNpgsql(connectionString).Options;
-            var position = await SeedScheduledPositionAsync(options, now);
+            var position = await SeedScheduledPositionAsync(options, now, completePortfolio: earlyTriggers);
             var clock = new ControlledScheduleClock(now);
             var market = new ScheduleMarketProbe();
             var log = new ScheduleRegressionLogger();
             using var root = new AuthenticationIntegrationFixture.ApiWebApplicationFactory(identityFactory, connectionString);
             using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
-                services.AddPositionEvaluationScheduling(new ConfigurationBuilder().Build());
+                services.AddPositionEvaluationScheduling(new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?>
+                    {
+                        ["PositionEvaluationScheduling:Interval"] = "00:00:30",
+                        ["PositionEvaluationScheduling:EarlyTriggersEnabled"] = earlyTriggers ? "true" : "false",
+                    }).Build());
                 services.Replace(ServiceDescriptor.Singleton<PositionEvaluationScheduleClock>(clock));
+                if (earlyTriggers)
+                {
+                    services.Replace(ServiceDescriptor.Singleton(new PositionEvaluationPolicySettings(
+                        PositionAssessmentRules.Default, new PortfolioRiskPolicySettings(20m, 200m, 100m))));
+                }
                 services.RemoveAll<IMarketSnapshotService>();
                 services.AddScoped<IMarketSnapshotService>(_ => new ScheduleTestMarket(now, market.ObserveAsync));
 
@@ -293,7 +305,7 @@ public sealed partial class AuthenticationIntegrationTests
 
             await using var db = new TradeSystemDbContext(options);
             var scopeFactory = host.Services.GetRequiredService<IServiceScopeFactory>();
-            using var worker = CreateRegressionWorker(scopeFactory, log, maxChecks: 1);
+            using var worker = CreateRegressionWorker(scopeFactory, log, maxChecks: 1, earlyTriggers);
             await scenario(new ScheduleRegression(db, options, scopeFactory, position, now, clock, market, log, worker));
         });
 
@@ -427,11 +439,12 @@ public sealed partial class AuthenticationIntegrationTests
     }
 
     private static PositionEvaluationScheduleWorker CreateRegressionWorker(
-        IServiceScopeFactory scopeFactory, ScheduleRegressionLogger log, int maxChecks) =>
+        IServiceScopeFactory scopeFactory, ScheduleRegressionLogger log, int maxChecks, bool earlyTriggers = false) =>
         new(scopeFactory,
             Options.Create(new PositionEvaluationScheduleOptions
             {
                 Interval = RegressionInterval,
+                EarlyTriggersEnabled = earlyTriggers,
                 MaxChecksPerSweep = maxChecks,
                 AttemptTimeout = TimeSpan.FromSeconds(5),
                 LeaseDuration = TimeSpan.FromSeconds(10),

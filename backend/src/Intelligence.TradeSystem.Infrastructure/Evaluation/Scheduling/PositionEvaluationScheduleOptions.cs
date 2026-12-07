@@ -7,6 +7,8 @@ internal sealed class PositionEvaluationScheduleOptions
     internal const string SectionName = "PositionEvaluationScheduling";
 
     public bool Enabled { get; set; }
+    public bool EarlyTriggersEnabled { get; set; }
+    public decimal AdverseMoveAtrMultiplier { get; set; } = 1m;
     public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(5);
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(15);
     public int DiscoveryBatchSize { get; set; } = 256;
@@ -33,6 +35,9 @@ internal sealed class PositionEvaluationScheduleOptionsValidator : IValidateOpti
             errors.Add("PositionEvaluationScheduling:DiscoveryBatchSize must be between 1 and 4096.");
         if (options.MaxChecksPerSweep is < 1 or > 128)
             errors.Add("PositionEvaluationScheduling:MaxChecksPerSweep must be between 1 and 128.");
+
+        if (options.AdverseMoveAtrMultiplier is <= 0m or > 10m)
+            errors.Add("PositionEvaluationScheduling:AdverseMoveAtrMultiplier must be greater than zero and at most 10.");
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }

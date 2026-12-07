@@ -219,6 +219,11 @@ public static class StartupExtensions
         services.TryAddSingleton<PositionEvaluationScheduleClock>();
         services.TryAddScoped<PositionEvaluationScheduleStore>();
         services.TryAddScoped<PositionEvaluationScheduleExecutor>();
+        services.TryAddScoped<PositionEvaluationSignalStore>();
+        services.TryAddScoped<PositionEvaluationSignalHandler>();
+        services.AddScoped<IApplicationEventHandler<PositionOpenedEventV1>>(p => p.GetRequiredService<PositionEvaluationSignalHandler>());
+        services.AddScoped<IApplicationEventHandler<PositionChangedEventV1>>(p => p.GetRequiredService<PositionEvaluationSignalHandler>());
+        services.AddScoped<IApplicationEventHandler<PortfolioUpdatedEventV1>>(p => p.GetRequiredService<PositionEvaluationSignalHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<
             IValidateOptions<PositionEvaluationScheduleOptions>, PositionEvaluationScheduleOptionsValidator>());
         services.AddOptions<PositionEvaluationScheduleOptions>()

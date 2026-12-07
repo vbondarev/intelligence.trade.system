@@ -1,4 +1,4 @@
-﻿using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -114,6 +114,10 @@ public sealed class RecommendationConfiguration : IEntityTypeConfiguration<Recom
             .HasFilter("\"status\" IN ('Active', 'Acknowledged')")
             .IsUnique()
             .HasDatabaseName("ux_recommendations_current_position");
+        builder.HasIndex(recommendation => new { recommendation.NextEvaluationAt, recommendation.PositionId })
+            .HasFilter(""" "status" IN ('Active', 'Acknowledged') AND "next_evaluation_at" IS NOT NULL AND "continuation_context_json" IS NOT NULL """)
+            .HasDatabaseName("ix_recommendations_evaluation_due");
+
         builder.HasIndex(recommendation => new
             {
                 recommendation.PositionId,

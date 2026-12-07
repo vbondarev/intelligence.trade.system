@@ -13,18 +13,30 @@ public static class PortfolioRiskPolicy
         PortfolioRiskPolicySettings settings)
     {
         ArgumentNullException.ThrowIfNull(state);
+        return EvaluateRiskIncrease(state.IsComplete, state.IsFresh, state.FreeCapitalPercent,
+            state.GrossExposureToEquityPercent, state.LargestPositionConcentrationPercent, settings);
+    }
+
+    public static RiskIncreasePolicyResult EvaluateRiskIncrease(
+        bool isComplete,
+        bool isFresh,
+        decimal? freeCapitalPercent,
+        decimal? grossExposureToEquityPercent,
+        decimal? largestPositionConcentrationPercent,
+        PortfolioRiskPolicySettings settings)
+    {
         ArgumentNullException.ThrowIfNull(settings);
 
         var reasons = new List<ReasonCode>();
-        if (!state.IsComplete)
+        if (!isComplete)
             reasons.Add(ReasonCode.PortfolioDataIncomplete);
-        if (!state.IsFresh)
+        if (!isFresh)
             reasons.Add(ReasonCode.PortfolioDataStale);
-        if (state.FreeCapitalPercent < settings.MinimumFreeCapitalPercent)
+        if (freeCapitalPercent < settings.MinimumFreeCapitalPercent)
             reasons.Add(ReasonCode.InsufficientFreeCapital);
-        if (state.GrossExposureToEquityPercent > settings.MaximumGrossExposureToEquityPercent)
+        if (grossExposureToEquityPercent > settings.MaximumGrossExposureToEquityPercent)
             reasons.Add(ReasonCode.GrossExposureLimitExceeded);
-        if (state.LargestPositionConcentrationPercent > settings.MaximumPositionConcentrationPercent)
+        if (largestPositionConcentrationPercent > settings.MaximumPositionConcentrationPercent)
             reasons.Add(ReasonCode.ConcentrationLimitExceeded);
 
         if (reasons.Count == 0)

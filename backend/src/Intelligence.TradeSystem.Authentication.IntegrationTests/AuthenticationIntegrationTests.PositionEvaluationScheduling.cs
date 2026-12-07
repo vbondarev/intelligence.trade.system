@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using Intelligence.TradeSystem.Api.Realtime.V1;
 using Intelligence.TradeSystem.Application.Evaluations;
+using Intelligence.TradeSystem.Application.Events;
+using Intelligence.TradeSystem.Application.Accounts;
 using Intelligence.TradeSystem.Application.Market;
 using Intelligence.TradeSystem.Application.Time;
 using Intelligence.TradeSystem.Domain;
@@ -31,8 +33,10 @@ namespace Intelligence.TradeSystem.Authentication.IntegrationTests;
 
 public sealed partial class AuthenticationIntegrationTests
 {
-    [Fact]
-    public Task Scheduled_evaluation_updates_rest_and_delivers_outbox_event_only_to_owner() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Scheduled_evaluation_updates_rest_and_delivers_outbox_event_only_to_owner(bool early) =>
         Fixture.WithIsolatedBusinessDatabaseAsync(async connectionString =>
         {
             var now = TimestampCanonicalizer.ToUtcMicroseconds(DateTimeOffset.UtcNow);
@@ -48,6 +52,7 @@ public sealed partial class AuthenticationIntegrationTests
                 var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["PositionEvaluationScheduling:Enabled"] = "true",
+                    ["PositionEvaluationScheduling:EarlyTriggersEnabled"] = early ? "true" : "false",
                     ["PositionEvaluationScheduling:PollInterval"] = "00:00:01",
                     ["ApplicationEventOutboxDispatcher:Enabled"] = "true",
                     ["ApplicationEventOutboxDispatcher:PollingInterval"] = "00:00:01",
@@ -105,7 +110,21 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Null(schedule.LastCheckedAt);
             Assert.False(ownerEvent.Task.IsCompleted);
 
-            clock.Set(schedule.NextCheckAt);
+            var expectedAttemptAt = early ? now : schedule.NextCheckAt;
+            if (early)
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                var ownerUser = UserId.FromGuid(userId);
+                var account = await scope.ServiceProvider.GetRequiredService<IExchangeAccountRepository>()
+                    .GetByIdAsync(ownerUser, position.ExchangePositionKey.ExchangeAccountId);
+                await scope.ServiceProvider.GetRequiredService<IApplicationEventOutbox>()
+                    .AddAsync(PositionApplicationEventFactory.Create(ownerUser, account!.Value, position, position.Changes[0]));
+            }
+            else
+            {
+                clock.Set(expectedAttemptAt);
+            }
+
             Assert.Equal(position.Id.Value, (await ownerEvent.Task.WaitAsync(SignalRTimeout)).PositionId);
             using var after = await owner.GetAsync(resource);
             Assert.Equal(HttpStatusCode.OK, after.StatusCode);
@@ -114,9 +133,9 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.NotSame(otherEvent.Task, await Task.WhenAny(otherEvent.Task, Task.Delay(500)));
 
             var completed = await verification.PositionEvaluationSchedules.AsNoTracking().SingleAsync();
-            Assert.Equal(schedule.NextCheckAt, completed.LastCheckedAt);
+            Assert.Equal(expectedAttemptAt, completed.LastCheckedAt);
             Assert.Equal(completed.LastCheckedAt, completed.LastSucceededAt);
-            Assert.Equal(schedule.NextCheckAt.AddMinutes(5), completed.NextCheckAt);
+            Assert.Equal(expectedAttemptAt.AddMinutes(5), completed.NextCheckAt);
             Assert.Null(completed.LeaseToken);
         });
 
@@ -268,7 +287,8 @@ public sealed partial class AuthenticationIntegrationTests
         });
 
     private async Task<Position> SeedScheduledPositionAsync(
-        DbContextOptions<TradeSystemDbContext> options, DateTimeOffset now, Guid? ownerId = null)
+        DbContextOptions<TradeSystemDbContext> options, DateTimeOffset now, Guid? ownerId = null,
+        bool completePortfolio = false)
     {
         var owner = UserId.FromGuid(ownerId ?? userId);
         var account = CreateBusinessAccount(owner.Value);
@@ -276,7 +296,7 @@ public sealed partial class AuthenticationIntegrationTests
             ExchangePositionKey.Create(account.Id, InstrumentId.From("BTCUSDT"), PositionSide.Long, 0),
             MarketCategory.Linear, SettlementAsset.From("USDT"), 1m, now, now,
             averageEntryPrice: 100m, positionValue: 100m, leverage: 2m, markPrice: 105m,
-            liquidationPrice: 50m, stopLoss: 95m);
+            liquidationPrice: 50m, stopLoss: 95m, unrealizedPnl: completePortfolio ? 5m : null);
         var portfolio = PortfolioState.Create(
             account.Id, [position], new PortfolioCapitalState(1_000m, 800m, now, 1_000m),
             now, TimeSpan.FromMinutes(10), positionsFullyReconciled: true);
