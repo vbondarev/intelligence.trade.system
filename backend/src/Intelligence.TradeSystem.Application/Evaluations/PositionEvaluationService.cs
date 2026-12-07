@@ -12,6 +12,7 @@ using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Domain.Portfolio;
 using Intelligence.TradeSystem.Domain.Recommendations;
 using Intelligence.TradeSystem.Domain.Snapshots;
+using Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 
 namespace Intelligence.TradeSystem.Application.Evaluations;
 
@@ -29,6 +30,7 @@ public sealed class PositionEvaluationService(
     IPositionAssessmentService positionAssessmentService,
     RecommendationService recommendationService,
     IPositionEvaluationTransaction evaluationTransaction,
+    IPositionAssessmentComparisonStore comparisonStore,
     IApplicationEventOutbox applicationEventOutbox,
     PositionEvaluationPolicySettings policySettings,
     TimeProvider timeProvider)
@@ -228,12 +230,31 @@ public sealed class PositionEvaluationService(
         var assessment = positionAssessmentService.Assess(input);
 
         PositionAssessment? persistedAssessment = null;
-        RecommendationApplicationResult? recommendationResult = null;
+        Recommendation? returnedRecommendation = null;
         await evaluationTransaction.ExecuteAsync(
             userId,
             positionId,
             async persistenceCancellationToken =>
             {
+                var replay = await comparisonStore.GetAsync(userId, positionId, assessment.Id, persistenceCancellationToken);
+                if (replay is not null)
+                {
+                    var original = await ReadRepeatedAssessmentAsync(
+                        userId, assessment, persistenceCancellationToken);
+                    persistedAssessment = original;
+                    if (replay.Comparison.ReturnedRecommendationId is { } id)
+                    {
+                        var stored = await recommendationRepository.GetByIdAsync(
+                            userId, RecommendationId.FromGuid(id), persistenceCancellationToken);
+                        if (stored is null || stored.Value.PositionId != positionId)
+                            throw new ConcurrencyConflictException("The saved recommendation is not available for the repeated evaluation.");
+
+                        returnedRecommendation = stored.Value;
+                    }
+
+                    return;
+                }
+
                 var lockedPosition = await positionRepository.GetByIdAsync(
                     userId,
                     positionId,
@@ -278,6 +299,7 @@ public sealed class PositionEvaluationService(
                     throw new ScheduleLeaseLostException();
                 }
 
+                var baseline = await comparisonStore.GetBaselineAsync(userId, positionId, persistenceCancellationToken);
                 await positionAssessmentRepository.SaveAsync(
                     userId,
                     assessment,
@@ -289,11 +311,17 @@ public sealed class PositionEvaluationService(
                     persistenceCancellationToken) ?? throw new InvalidOperationException(
                     "The persisted position assessment could not be reloaded.");
 
-                recommendationResult = await recommendationService.CreateAsync(
+                var recommendationResult = await recommendationService.CreateAsync(
                     userId,
                     persistedAssessment,
                     policyDefinition,
                     asOf,
+                    persistenceCancellationToken);
+
+                returnedRecommendation = recommendationResult.Recommendation;
+                await comparisonStore.SaveAsync(
+                    userId, positionId, persistedAssessment.Id,
+                    BuildComparison(baseline, persistedAssessment, input, recommendationResult),
                     persistenceCancellationToken);
 
                 await applicationEventOutbox.AddAsync(
@@ -309,7 +337,7 @@ public sealed class PositionEvaluationService(
             },
             cancellationToken);
 
-        if (persistedAssessment is null || recommendationResult is null)
+        if (persistedAssessment is null)
         {
             throw new InvalidOperationException(
                 "The evaluation persistence boundary completed without an evaluation result.");
@@ -318,7 +346,90 @@ public sealed class PositionEvaluationService(
         return PositionEvaluationResult.Succeeded(
             new PositionEvaluationSnapshot(
                 persistedAssessment,
-                recommendationResult.Recommendation));
+                returnedRecommendation));
+    }
+
+    private async Task<PositionAssessment> ReadRepeatedAssessmentAsync(
+        UserId userId, PositionAssessment assessment, CancellationToken cancellationToken)
+    {
+        var existing = await positionAssessmentRepository.GetByIdAsync(userId, assessment.Id, cancellationToken);
+        if (existing is null ||
+            existing.InputVersions != assessment.InputVersions ||
+            existing.RuleVersion != assessment.RuleVersion ||
+            existing.CreatedAt != assessment.CreatedAt ||
+            existing.ValidUntil != assessment.ValidUntil ||
+            existing.PortfolioRiskDecision != assessment.PortfolioRiskDecision ||
+            existing.Result != assessment.Result ||
+            !existing.ReasonCodes.SequenceEqual(assessment.ReasonCodes))
+        {
+            throw new ConcurrencyConflictException("A different evaluation already uses this assessment identity.");
+        }
+
+        return existing;
+    }
+
+    private static StoredPositionAssessmentComparison BuildComparison(
+        PositionAssessmentComparisonBaseline? baseline,
+        PositionAssessment assessment,
+        PositionAssessmentInput input,
+        RecommendationApplicationResult recommendation)
+    {
+        var rules = AssessmentComparisonRules.From(input.Rules);
+        var marketEvidence = CaptureMarketEvidence(input, assessment);
+        var returned = recommendation.Recommendation;
+        var publishedState = returned is null ? baseline?.Recommendation : PublishedRecommendationState.From(returned);
+        IReadOnlyList<AssessmentFieldComparison> fields = baseline is null
+            ? []
+            : PositionAssessmentComparisonPolicy.Compare(
+                baseline.Assessment,
+                assessment,
+                baseline.Rules ?? MatchHistoricalRules(baseline.Assessment, input, rules),
+                rules,
+                baseline.Recommendation,
+                publishedState,
+                recommendation.Kind == RecommendationApplicationResultKind.Published,
+                assessment.CreatedAt < baseline.LatestCreatedAt || baseline.Assessment.CreatedAt < baseline.LatestCreatedAt,
+                baseline.MarketEvidence,
+                marketEvidence);
+        return new(baseline?.Assessment.Id, new(rules, publishedState, returned?.Id.Value, fields, marketEvidence));
+    }
+
+    private static AssessmentMarketEvidence CaptureMarketEvidence(PositionAssessmentInput input, PositionAssessment assessment)
+    {
+        if (input.MarketDataQuality != AssessmentDataQuality.FreshCompleteReliable || assessment.Result.IsLegacy)
+            return new(false, false, false);
+
+        var snapshot = input.MarketSnapshot;
+        var h4 = snapshot.H4;
+        var diagnostics = snapshot.IndicatorDiagnostics.Concat(h4.IndicatorDiagnostics);
+        var invalidCandles = false;
+        var invalidTrend = false;
+        foreach (var diagnostic in diagnostics)
+        {
+            if (!string.Equals(diagnostic.Timeframe, h4.Timeframe, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            invalidCandles |= diagnostic.Indicator.StartsWith("kline.", StringComparison.Ordinal);
+            invalidTrend |= diagnostic.Indicator is "ema20" or "ema50" or "ema200";
+        }
+
+        return new(!invalidCandles && !invalidTrend && h4.Trend != MarketTrend.Unknown,
+            !invalidCandles, assessment.Result.CurrentPrice > 0m);
+    }
+
+    private static AssessmentComparisonRules? MatchHistoricalRules(
+        PositionAssessment assessment, PositionAssessmentInput input, AssessmentComparisonRules rules)
+    {
+        if (assessment.Result.IsLegacy || assessment.RuleVersion != input.Rules.Version)
+            return null;
+
+        var expected = PositionAssessmentConfigurationIdentity.Compose(
+            assessment.InputVersions.BasePolicyConfigurationIdentity,
+            input.PortfolioRiskPolicySettings,
+            input.Rules,
+            assessment.Result.DataQuality.Market,
+            assessment.Result.DataQuality.Portfolio);
+        return expected == assessment.PolicyConfigurationIdentity ? rules : null;
     }
 
     private sealed class EarlyReasonUnavailableException : Exception;

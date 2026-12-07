@@ -17,6 +17,7 @@ public sealed class PositionAssessmentEntity
     public string PolicyConfigurationVersion { get; set; } = null!;
     public string PolicyConfigurationHash { get; set; } = null!;
     public string? ResultJson { get; set; }
+    public long? WriteOrder { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ValidUntil { get; set; }
     public RiskIncreaseDecision PortfolioRiskDecision { get; set; }

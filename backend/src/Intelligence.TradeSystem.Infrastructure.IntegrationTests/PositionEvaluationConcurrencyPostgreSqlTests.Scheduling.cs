@@ -1,5 +1,8 @@
+using Intelligence.TradeSystem.Application.Assessments;
+using Intelligence.TradeSystem.Application.Events;
 using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Domain;
+using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Domain.Portfolio;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
@@ -34,7 +37,15 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests
         Assert.Equal(T0.AddMinutes(3), row.LastSucceededAt);
         Assert.Equal(T0.AddMinutes(8), row.NextCheckAt);
         Assert.Null(row.LeaseToken);
-        Assert.Equal(2, await context.PositionAssessments.CountAsync(a => a.PositionId == positionId.Value));
+        var assessments = await context.PositionAssessments.AsNoTracking().Where(a => a.PositionId == positionId.Value)
+            .OrderBy(a => a.WriteOrder).Select(a => a.Id).ToArrayAsync();
+        Assert.Equal(2, assessments.Length);
+        var comparisons = await context.Set<PositionAssessmentComparisonEntity>().AsNoTracking()
+            .Where(comparison => comparison.PositionId == positionId.Value).ToArrayAsync();
+        Assert.Null(Assert.Single(comparisons, row => row.AssessmentId == assessments[0]).PreviousAssessmentId);
+        Assert.Equal(assessments[0], Assert.Single(comparisons, row => row.AssessmentId == assessments[1]).PreviousAssessmentId);
+        var events = await context.OutboxMessages.Where(message => message.EventType == ApplicationEventTypes.PositionEvaluationUpdated).ToArrayAsync();
+        Assert.Equal(2, events.Count(message => BelongsToUser(message, user)));
     }
 
     [Fact]
@@ -47,7 +58,9 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests
         {
             var store = new PositionEvaluationScheduleStore(context, clock);
             var service = CreateEvaluationService(context, T0.AddMinutes(3), ctx => new PositionEvaluationTransaction(ctx));
-            var commit = new FaultingScheduleCommit(store.Bind(lease, interval));
+            var commit = new FaultingScheduleCommit(store.Bind(lease, interval), async token =>
+                Assert.True(await context.Set<PositionAssessmentComparisonEntity>()
+                    .AnyAsync(comparison => comparison.PositionId == positionId.Value, token)));
             await Assert.ThrowsAsync<InvalidOperationException>(
                 () => service.EvaluateScheduledAsync(user, positionId, commit));
         }
@@ -55,6 +68,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests
         await using var verification = fixture.CreateContext();
         Assert.False(await verification.PositionAssessments.AnyAsync(a => a.PositionId == positionId.Value));
         Assert.False(await verification.Recommendations.AnyAsync(r => r.PositionId == positionId.Value));
+        Assert.False(await verification.Set<PositionAssessmentComparisonEntity>()
+            .AnyAsync(comparison => comparison.PositionId == positionId.Value));
         Assert.False(await verification.RecommendationStabilityStates.AnyAsync(r => r.PositionId == positionId.Value));
         var events = await verification.OutboxMessages.AsNoTracking().ToArrayAsync();
         Assert.DoesNotContain(events, message => BelongsToUser(message, user));
@@ -155,13 +170,84 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests
             NpgsqlTransaction transaction, CancellationToken cancellationToken) => Task.FromResult(now);
     }
 
-    private sealed class FaultingScheduleCommit(IPositionEvaluationScheduleCommit inner) : IPositionEvaluationScheduleCommit
+    [Fact]
+    public async Task Replaying_older_assessment_does_not_touch_recommendation_outbox_or_lease()
+    {
+        var (user, positionId, lease) = await PrepareScheduledEvaluationAsync();
+        var accepted = await RunEvaluationAsync(user, positionId, T0.AddMinutes(3),
+            ctx => new PositionEvaluationTransaction(ctx));
+        var newest = await RunEvaluationAsync(user, positionId, T0.AddMinutes(4),
+            ctx => new PositionEvaluationTransaction(ctx));
+        var original = accepted.Snapshot!.Assessment;
+        Assert.NotEqual(original.Id, newest.Snapshot!.Assessment.Id);
+
+        await using var db = fixture.CreateContext();
+        var beforeOutbox = (await db.OutboxMessages.Where(message =>
+            message.EventType == ApplicationEventTypes.PositionEvaluationUpdated).ToArrayAsync())
+            .Count(message => BelongsToUser(message, user));
+        var beforeRecommendations = await db.Recommendations.AsNoTracking()
+            .Where(recommendation => recommendation.PositionId == positionId.Value)
+            .OrderBy(recommendation => recommendation.Id)
+            .Select(recommendation => new { recommendation.Id, recommendation.Version }).ToArrayAsync();
+        var beforeSchedule = await db.PositionEvaluationSchedules.AsNoTracking()
+            .SingleAsync(row => row.PositionId == positionId.Value);
+        var store = new PositionAssessmentComparisonStore(db, new PositionAssessmentRepository(db));
+        var beforeComparison = (await store.GetAsync(user, positionId, original.Id))!;
+
+        var replay = CreateEvaluationService(db, T0.AddMinutes(3),
+            ctx => new PositionEvaluationTransaction(ctx), assessmentService: new FixedAssessmentService(original));
+        Assert.Equal(ScheduledPositionEvaluationOutcome.Succeeded,
+            (await replay.EvaluateScheduledAsync(user, positionId, new UnusedScheduleCommit())).Outcome);
+
+        var conflicting = PositionAssessment.Restore(original.Id, original.InputVersions, original.RuleVersion,
+            original.CreatedAt, original.ValidUntil.AddSeconds(1), original.PortfolioRiskDecision,
+            original.Result, original.ReasonCodes);
+        var alteredReplay = CreateEvaluationService(db, T0.AddMinutes(3),
+            ctx => new PositionEvaluationTransaction(ctx), assessmentService: new FixedAssessmentService(conflicting));
+        Assert.Equal(ScheduledPositionEvaluationFailure.ConcurrencyConflict,
+            (await alteredReplay.EvaluateScheduledAsync(user, positionId, new UnusedScheduleCommit())).Failure);
+
+        Assert.Equal(2, await db.PositionAssessments.CountAsync(row => row.PositionId == positionId.Value));
+        Assert.Equal(2, await db.Set<PositionAssessmentComparisonEntity>().CountAsync(row => row.PositionId == positionId.Value));
+        Assert.Equal(beforeComparison.PreviousAssessmentId, (await store.GetAsync(user, positionId, original.Id))!.PreviousAssessmentId);
+        Assert.Null(await store.GetAsync(UserId.New(), positionId, original.Id));
+        Assert.Equal(beforeOutbox, (await db.OutboxMessages.Where(message =>
+            message.EventType == ApplicationEventTypes.PositionEvaluationUpdated).ToArrayAsync())
+            .Count(message => BelongsToUser(message, user)));
+        Assert.Equal(beforeRecommendations, await db.Recommendations.AsNoTracking()
+            .Where(recommendation => recommendation.PositionId == positionId.Value)
+            .OrderBy(recommendation => recommendation.Id)
+            .Select(recommendation => new { recommendation.Id, recommendation.Version }).ToArrayAsync());
+        var afterSchedule = await db.PositionEvaluationSchedules.AsNoTracking().SingleAsync(row => row.PositionId == positionId.Value);
+        Assert.Equal(lease.Token, afterSchedule.LeaseToken);
+        Assert.Equal(beforeSchedule.LastSucceededAt, afterSchedule.LastSucceededAt);
+        Assert.Equal(beforeSchedule.NextCheckAt, afterSchedule.NextCheckAt);
+    }
+
+    private sealed class FixedAssessmentService(PositionAssessment assessment) : IPositionAssessmentService
+    {
+        public PositionAssessment Assess(PositionAssessmentInput input) => assessment;
+    }
+
+    private sealed class UnusedScheduleCommit : IPositionEvaluationScheduleCommit
+    {
+        public Task<bool> LockOwnedLeaseAsync(UserId userId, PositionId positionId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A replay must not lock the schedule lease.");
+
+        public Task CompleteSuccessAsync(CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A replay must not advance the schedule.");
+    }
+
+    private sealed class FaultingScheduleCommit(
+        IPositionEvaluationScheduleCommit inner, Func<CancellationToken, Task> assertComparison)
+        : IPositionEvaluationScheduleCommit
     {
         public Task<bool> LockOwnedLeaseAsync(UserId userId, PositionId positionId, CancellationToken cancellationToken) =>
             inner.LockOwnedLeaseAsync(userId, positionId, cancellationToken);
 
         public async Task CompleteSuccessAsync(CancellationToken cancellationToken)
         {
+            await assertComparison(cancellationToken);
             await inner.CompleteSuccessAsync(cancellationToken);
             throw new InvalidOperationException("Test fixture");
         }
