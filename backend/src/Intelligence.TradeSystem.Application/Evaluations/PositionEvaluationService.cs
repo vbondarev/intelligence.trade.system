@@ -12,6 +12,7 @@ using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Domain.Portfolio;
 using Intelligence.TradeSystem.Domain.Recommendations;
 using Intelligence.TradeSystem.Domain.Snapshots;
+using Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 
 namespace Intelligence.TradeSystem.Application.Evaluations;
 
@@ -374,6 +375,7 @@ public sealed class PositionEvaluationService(
         RecommendationApplicationResult recommendation)
     {
         var rules = AssessmentComparisonRules.From(input.Rules);
+        var marketEvidence = CaptureMarketEvidence(input, assessment);
         var returned = recommendation.Recommendation;
         var publishedState = returned is null ? baseline?.Recommendation : PublishedRecommendationState.From(returned);
         IReadOnlyList<AssessmentFieldComparison> fields = baseline is null
@@ -386,8 +388,33 @@ public sealed class PositionEvaluationService(
                 baseline.Recommendation,
                 publishedState,
                 recommendation.Kind == RecommendationApplicationResultKind.Published,
-                assessment.CreatedAt < baseline.LatestCreatedAt || baseline.Assessment.CreatedAt < baseline.LatestCreatedAt);
-        return new(baseline?.Assessment.Id, new(rules, publishedState, returned?.Id.Value, fields));
+                assessment.CreatedAt < baseline.LatestCreatedAt || baseline.Assessment.CreatedAt < baseline.LatestCreatedAt,
+                baseline.MarketEvidence,
+                marketEvidence);
+        return new(baseline?.Assessment.Id, new(rules, publishedState, returned?.Id.Value, fields, marketEvidence));
+    }
+
+    private static AssessmentMarketEvidence CaptureMarketEvidence(PositionAssessmentInput input, PositionAssessment assessment)
+    {
+        if (input.MarketDataQuality != AssessmentDataQuality.FreshCompleteReliable || assessment.Result.IsLegacy)
+            return new(false, false, false);
+
+        var snapshot = input.MarketSnapshot;
+        var h4 = snapshot.H4;
+        var diagnostics = snapshot.IndicatorDiagnostics.Concat(h4.IndicatorDiagnostics);
+        var invalidCandles = false;
+        var invalidTrend = false;
+        foreach (var diagnostic in diagnostics)
+        {
+            if (!string.Equals(diagnostic.Timeframe, h4.Timeframe, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            invalidCandles |= diagnostic.Indicator.StartsWith("kline.", StringComparison.Ordinal);
+            invalidTrend |= diagnostic.Indicator is "ema20" or "ema50" or "ema200";
+        }
+
+        return new(!invalidCandles && !invalidTrend && h4.Trend != MarketTrend.Unknown,
+            !invalidCandles, assessment.Result.CurrentPrice > 0m);
     }
 
     private static AssessmentComparisonRules? MatchHistoricalRules(

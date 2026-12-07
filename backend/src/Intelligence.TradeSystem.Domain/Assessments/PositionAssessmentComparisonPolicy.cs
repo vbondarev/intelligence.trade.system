@@ -12,7 +12,9 @@ public static class PositionAssessmentComparisonPolicy
         PublishedRecommendationState? previousRecommendation,
         PublishedRecommendationState? currentRecommendation,
         bool publishedRecommendation,
-        bool lateEvaluation)
+        bool lateEvaluation,
+        AssessmentMarketEvidence? previousMarket = null,
+        AssessmentMarketEvidence? currentMarket = null)
     {
         var before = previous.Result;
         var after = current.Result;
@@ -24,8 +26,7 @@ public static class PositionAssessmentComparisonPolicy
             previousRules.NearbyLevelDistancePercent == currentRules.NearbyLevelDistancePercent;
         var comparableLiquidationRules = sameRuleVersion && previousRules is not null &&
             previousRules.LiquidationDangerDistancePercent == currentRules.LiquidationDangerDistancePercent;
-        var comparableRiskRules = sameRuleVersion &&
-            beforeRisk.MinimumFreeCapitalPercent == afterRisk.MinimumFreeCapitalPercent &&
+        var comparableRiskRules = beforeRisk.MinimumFreeCapitalPercent == afterRisk.MinimumFreeCapitalPercent &&
             beforeRisk.MaximumGrossExposureToEquityPercent == afterRisk.MaximumGrossExposureToEquityPercent &&
             beforeRisk.MaximumPositionConcentrationPercent == afterRisk.MaximumPositionConcentrationPercent;
 
@@ -37,15 +38,17 @@ public static class PositionAssessmentComparisonPolicy
                 currentRecommendation?.AddDecision, canChange: publishedRecommendation),
             CompareField(AssessmentComparisonField.RecommendationPriority, previousRecommendation?.Priority,
                 currentRecommendation?.Priority, canChange: publishedRecommendation),
-            CompareField(AssessmentComparisonField.Trend, Trend(before), Trend(after),
-                temporal, sameRuleVersion && before.Trend.Timeframe == after.Trend.Timeframe),
-            CompareField(AssessmentComparisonField.Support, Level(previous, support: true), Level(current, support: true),
+            CompareField(AssessmentComparisonField.Trend, Trend(before, previousMarket), Trend(after, currentMarket),
+                temporal, string.Equals(before.Trend.Timeframe, after.Trend.Timeframe, StringComparison.OrdinalIgnoreCase)),
+            CompareField(AssessmentComparisonField.Support, Level(previous, previousMarket, support: true),
+                Level(current, currentMarket, support: true),
                 temporal, comparableLevelRules),
-            CompareField(AssessmentComparisonField.Resistance, Level(previous, support: false), Level(current, support: false),
+            CompareField(AssessmentComparisonField.Resistance, Level(previous, previousMarket, support: false),
+                Level(current, currentMarket, support: false),
                 temporal, comparableLevelRules),
             CompareField(AssessmentComparisonField.PortfolioRisk, PortfolioRisk(before), PortfolioRisk(after),
                 temporal, comparableRiskRules),
-            CompareField(AssessmentComparisonField.Liquidation, Liquidation(before), Liquidation(after),
+            CompareField(AssessmentComparisonField.Liquidation, Liquidation(before, previousMarket), Liquidation(after, currentMarket),
                 temporal, comparableLiquidationRules)
         ];
     }
@@ -72,17 +75,19 @@ public static class PositionAssessmentComparisonPolicy
         return new(field, status, before?.ToString(), after?.ToString(), reason);
     }
 
-    private static AssessmentTrendDirection? Trend(PositionAssessmentResult result) =>
-        IsMarketComparable(result) && result.Trend.MarketTrend != AssessmentTrendDirection.Unknown &&
+    private static AssessmentTrendDirection? Trend(PositionAssessmentResult result, AssessmentMarketEvidence? evidence) =>
+        IsMarketComparable(result, evidence?.Trend) && result.Trend.MarketTrend != AssessmentTrendDirection.Unknown &&
         string.Equals(result.Trend.Timeframe, "4h", StringComparison.OrdinalIgnoreCase)
             ? result.Trend.MarketTrend
             : null;
 
-    private static AssessmentLevelProximity? Level(PositionAssessment assessment, bool support)
+    private static AssessmentLevelProximity? Level(
+        PositionAssessment assessment, AssessmentMarketEvidence? evidence, bool support)
     {
         var result = assessment.Result;
         var level = support ? result.Levels.Support1 : result.Levels.Resistance1;
-        if (!IsMarketComparable(result) || result.Levels.CurrentPrice is not > 0m || level is not > 0m)
+        if (!IsMarketComparable(result, evidence is null ? null : evidence.Levels && evidence.Price) ||
+            result.Levels.CurrentPrice is not > 0m || level is not > 0m)
             return null;
 
         var reason = support ? ReasonCode.SupportNearby : ReasonCode.ResistanceNearby;
@@ -97,14 +102,14 @@ public static class PositionAssessmentComparisonPolicy
             ? result.PortfolioRisk.PolicyDecision
             : null;
 
-    private static AssessmentLiquidationState? Liquidation(PositionAssessmentResult result) =>
-        IsMarketComparable(result) && result.CurrentPrice > 0m && result.Liquidation.LiquidationPrice > 0m &&
+    private static AssessmentLiquidationState? Liquidation(PositionAssessmentResult result, AssessmentMarketEvidence? evidence) =>
+        IsMarketComparable(result, evidence?.Price) && result.CurrentPrice > 0m && result.Liquidation.LiquidationPrice > 0m &&
         result.Liquidation.State is AssessmentLiquidationState.Far or AssessmentLiquidationState.Near
             ? result.Liquidation.State
             : null;
 
-    private static bool IsMarketComparable(PositionAssessmentResult result) =>
-        !result.IsLegacy && result.DataQuality.Market == AssessmentDataQuality.FreshCompleteReliable;
+    private static bool IsMarketComparable(PositionAssessmentResult result, bool? evidence) =>
+        !result.IsLegacy && (evidence ?? result.DataQuality.Market == AssessmentDataQuality.FreshCompleteReliable);
 
     private enum AssessmentLevelProximity
     {

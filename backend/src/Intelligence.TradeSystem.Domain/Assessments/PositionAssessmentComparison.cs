@@ -56,8 +56,11 @@ public sealed record AssessmentComparisonRules(
         new(rules.Version.Value!, rules.NearbyLevelDistancePercent, rules.LiquidationDangerDistancePercent);
 }
 
+public sealed record AssessmentMarketEvidence(bool Trend, bool Levels, bool Price);
+
 public sealed record PositionAssessmentComparison(
     AssessmentComparisonRules Rules,
     PublishedRecommendationState? PublishedRecommendation,
     Guid? ReturnedRecommendationId,
-    IReadOnlyList<AssessmentFieldComparison> Fields);
+    IReadOnlyList<AssessmentFieldComparison> Fields,
+    AssessmentMarketEvidence? MarketEvidence = null);

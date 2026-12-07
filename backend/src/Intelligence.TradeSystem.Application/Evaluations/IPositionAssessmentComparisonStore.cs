@@ -11,7 +11,8 @@ public sealed record PositionAssessmentComparisonBaseline(
     PositionAssessment Assessment,
     DateTimeOffset LatestCreatedAt,
     AssessmentComparisonRules? Rules,
-    PublishedRecommendationState? Recommendation);
+    PublishedRecommendationState? Recommendation,
+    AssessmentMarketEvidence? MarketEvidence = null);
 
 public interface IPositionAssessmentComparisonStore
 {

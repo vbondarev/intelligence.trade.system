@@ -187,6 +187,36 @@ public sealed class PositionAssessmentLatestPostgreSqlTests(
     }
 
     [Fact]
+    public async Task Historical_recommendation_with_equal_assessment_times_has_no_inferred_publication_order()
+    {
+        var account = CreateAccount(UserId.New());
+        var position = CreatePosition(account.Id);
+        var first = CreateAssessment(account, position, T0.AddMinutes(1));
+        var second = CreateAssessment(account, position, first.CreatedAt);
+        await using var context = fixture.CreateContext();
+        await SaveAccountAndPosition(context, account, position);
+        var assessments = new PositionAssessmentRepository(context);
+        await assessments.SaveAsync(account.UserId, first);
+        await assessments.SaveAsync(account.UserId, second);
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE position_assessments SET write_order = NULL WHERE position_id = {position.Id.Value}
+            """);
+        var latest = (await assessments.GetLatestForPositionAsync(account.UserId, position.Id))!;
+        var other = latest.Id == first.Id ? second : first;
+        var recommendation = Recommendation.Create(other, PositionAction.Watch, AddDecision.DoNotAdd,
+            new RuleVersion("policy-v1"), [], other.CreatedAt, other.ValidUntil);
+        var recommendations = new RecommendationRepository(context);
+        await recommendations.SaveAsync(account.UserId, recommendation, expectedVersion: null);
+
+        var baseline = await new PositionAssessmentComparisonStore(context, assessments)
+            .GetBaselineAsync(account.UserId, position.Id, default);
+
+        Assert.Equal(latest.Id, baseline!.Assessment.Id);
+        Assert.Null(baseline.Recommendation);
+        Assert.NotNull(await recommendations.GetCurrentForPositionAsync(account.UserId, position.Id));
+    }
+
+    [Fact]
     public async Task Latest_assessment_and_current_recommendation_keep_independent_lifecycle_ids()
     {
         var account = CreateAccount(UserId.New());

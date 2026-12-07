@@ -49,7 +49,8 @@ internal sealed class PositionAssessmentComparisonStore(
         var recommendation = comparison is null
             ? await GetHistoricalRecommendationAsync(owned, positionId, basis.Id, basis.CreatedAt, cancellationToken)
             : comparison.Comparison.PublishedRecommendation;
-        return new(assessment, chronological.CreatedAt, comparison?.Comparison.Rules, recommendation);
+        return new(assessment, chronological.CreatedAt, comparison?.Comparison.Rules, recommendation,
+            comparison?.Comparison.MarketEvidence);
     }
 
     public async Task SaveAsync(

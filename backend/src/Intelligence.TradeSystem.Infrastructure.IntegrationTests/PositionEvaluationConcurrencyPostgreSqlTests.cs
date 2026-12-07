@@ -762,7 +762,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
         TradeSystemDbContext context,
         DateTimeOffset asOf,
         Func<TradeSystemDbContext, IPositionEvaluationTransaction> transactionFactory,
-        Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null)
+        Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null,
+        IPositionAssessmentService? assessmentService = null)
     {
         var market = CreateMarketSnapshot(asOf.AddMinutes(-1));
         var policyProvider = new FixedPolicyProvider();
@@ -791,7 +792,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             recommendationRepository,
             new FixedMarketSnapshotService(market),
             policyProvider,
-            new PositionAssessmentService(),
+            assessmentService ?? new PositionAssessmentService(),
             recommendationService,
             evaluationTransaction,
             new PositionAssessmentComparisonStore(context, positionAssessmentRepository),

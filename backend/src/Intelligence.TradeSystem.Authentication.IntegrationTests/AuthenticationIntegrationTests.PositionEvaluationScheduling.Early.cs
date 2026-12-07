@@ -4,11 +4,13 @@ using Intelligence.TradeSystem.Application.Realtime;
 using Intelligence.TradeSystem.Application.Realtime.State;
 using Intelligence.TradeSystem.Application.Time;
 using Intelligence.TradeSystem.Domain;
+using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Decisions;
 using Intelligence.TradeSystem.Domain.Identity;
 using Intelligence.TradeSystem.Domain.Portfolio;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -57,6 +59,8 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Null(rejected.LastSucceededAt);
             Assert.Equal(schedule.NextCheckAt, rejected.NextCheckAt);
             AssertSameWrites(before, await ReadEvaluationWritesAsync(run.Db, positionId));
+            Assert.Single(await run.Db.Set<PositionAssessmentComparisonEntity>().AsNoTracking()
+                .Where(comparison => comparison.PositionId == positionId).ToArrayAsync());
 
             await signals.RecordLifecycleAsync(userId, accountId.Value, positionId, 1, default);
             await run.Db.Recommendations.Where(row => row.Id == recommendation.Id)
@@ -77,6 +81,11 @@ public sealed partial class AuthenticationIntegrationTests
             await run.Worker.SweepAsync(default);
             Assert.Equal(previousCalls + 2, run.Market.Calls);
             await AssertScheduledSuccessAsync(run.Db, positionId, schedule.NextCheckAt, before);
+            var comparisons = await run.Db.Set<PositionAssessmentComparisonEntity>().AsNoTracking()
+                .Where(comparison => comparison.PositionId == positionId).ToArrayAsync();
+            Assert.Equal(2, comparisons.Length);
+            var manualId = manual.Snapshot!.Assessment.Id.Value;
+            Assert.Equal(manualId, Assert.Single(comparisons, comparison => comparison.AssessmentId != manualId).PreviousAssessmentId);
         }, earlyTriggers: true);
 
     [Fact]
@@ -174,7 +183,8 @@ public sealed partial class AuthenticationIntegrationTests
             await using var scope = run.ScopeFactory.CreateAsyncScope();
             var service = scope.ServiceProvider.GetRequiredService<PositionEvaluationService>();
             Assert.Equal(PositionEvaluationOutcome.Succeeded, (await service.EvaluateAsync(owner, run.Position.Id)).Outcome);
-            var observedAt = (await run.Db.PositionAssessments.AsNoTracking().SingleAsync()).CreatedAt.AddSeconds(1);
+            var baseAssessment = await run.Db.PositionAssessments.AsNoTracking().SingleAsync();
+            var observedAt = baseAssessment.CreatedAt.AddSeconds(1);
             run.Clock.Set(observedAt);
             var market = scope.ServiceProvider.GetRequiredService<IMarketMarkPriceStore>();
             await market.UpsertAsync([new MarketMarkPrice
@@ -191,6 +201,12 @@ public sealed partial class AuthenticationIntegrationTests
             var before = await ReadEvaluationWritesAsync(run.Db, run.Position.Id.Value);
             await run.Worker.SweepAsync(default);
             await AssertScheduledSuccessAsync(run.Db, run.Position.Id.Value, observedAt, before);
+            var earlyAssessment = await run.Db.PositionAssessments.AsNoTracking()
+                .SingleAsync(assessment => assessment.Id != baseAssessment.Id);
+            var comparisons = scope.ServiceProvider.GetRequiredService<IPositionAssessmentComparisonStore>();
+            var comparison = await comparisons.GetAsync(owner, run.Position.Id, PositionAssessmentId.FromGuid(earlyAssessment.Id));
+            Assert.Equal(baseAssessment.Id, comparison!.PreviousAssessmentId!.Value.Value);
+            Assert.DoesNotContain(comparison.Comparison.Fields, field => field.Status == AssessmentComparisonStatus.Changed);
             var signal = await run.Db.PositionEvaluationSignals.AsNoTracking().SingleAsync();
             Assert.True(signal.AdverseMove.Attempted);
             Assert.False(signal.Liquidation.Attempted);

@@ -605,6 +605,118 @@ public sealed class PositionEvaluationServiceTests
         Assert.DoesNotContain(unpublished, field => field.Status == AssessmentComparisonStatus.Changed);
     }
 
+    [Theory]
+    [InlineData(AssessmentComparisonField.RecommendedAction)]
+    [InlineData(AssessmentComparisonField.AddDecision)]
+    [InlineData(AssessmentComparisonField.RecommendationPriority)]
+    public void Published_recommendation_compares_each_field_independently(AssessmentComparisonField changed)
+    {
+        var harness = CreateHarness();
+        var assessment = CreateStructuredAssessment(harness, T0.AddMinutes(3));
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+        var before = new PublishedRecommendationState(Guid.NewGuid(), PositionAction.Watch,
+            AddDecision.DoNotAdd, RecommendationPriority.Critical);
+        var after = changed switch
+        {
+            AssessmentComparisonField.RecommendedAction => before with { Action = PositionAction.Hold },
+            AssessmentComparisonField.AddDecision => before with { AddDecision = AddDecision.AddAllowed },
+            AssessmentComparisonField.RecommendationPriority => before with { Priority = RecommendationPriority.Normal },
+            _ => throw new ArgumentOutOfRangeException(nameof(changed))
+        };
+        var fields = PositionAssessmentComparisonPolicy.Compare(
+            assessment, assessment, rules, rules, before, after, publishedRecommendation: true, lateEvaluation: false);
+
+        Assert.Equal(changed, Assert.Single(fields, field => field.Status == AssessmentComparisonStatus.Changed).Field);
+    }
+
+    [Fact]
+    public async Task Pending_recommendation_restores_missing_history_for_next_published_change()
+    {
+        var harness = CreateHarness();
+        var previous = CreateLegacyAssessment(harness.Position, T0.AddMinutes(1));
+        var active = CreateLegacyRecommendation(previous, T0.AddMinutes(2), T0.AddMinutes(4));
+        harness.Recommendations.Current = new(active, ConcurrencyVersion.Initial);
+        harness.Comparisons.Baseline = new(previous, previous.CreatedAt, null, null);
+
+        var first = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+        Assert.Equal(RecommendationApplicationResultKind.PendingConfirmation, harness.LastRecommendationKind);
+        var stored = Assert.Single(harness.Comparisons.Results).Value.Comparison;
+        Assert.Equal(active.Id.Value, stored.PublishedRecommendation!.Id);
+        Assert.DoesNotContain(stored.Fields.Take(3), field => field.Status == AssessmentComparisonStatus.Changed);
+
+        var firstAssessment = first.Snapshot!.Assessment;
+        harness.Comparisons.Baseline = new(firstAssessment, firstAssessment.CreatedAt, stored.Rules,
+            stored.PublishedRecommendation, stored.MarketEvidence);
+        harness.Clock.Now = active.ValidUntil;
+        var second = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+
+        Assert.Equal(RecommendationApplicationResultKind.Published, harness.LastRecommendationKind);
+        var comparison = harness.Comparisons.Results[(harness.UserId, harness.Position.Id, second.Snapshot!.Assessment.Id)];
+        Assert.Equal(firstAssessment.Id, comparison.PreviousAssessmentId);
+        Assert.Contains(comparison.Comparison.Fields.Take(3), field => field.Status == AssessmentComparisonStatus.Changed);
+    }
+
+    [Fact]
+    public async Task Republished_recommendation_with_same_meaning_after_expiry_is_unchanged()
+    {
+        var harness = CreateHarness();
+        var first = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+        var previous = first.Snapshot!.Assessment;
+        var active = first.Snapshot.Recommendation!;
+        harness.Recommendations.Current = new(active, ConcurrencyVersion.Initial);
+        var rules = AssessmentComparisonRules.From(harness.Settings.AssessmentRules);
+        harness.Comparisons.Baseline = new(previous, previous.CreatedAt, rules, PublishedRecommendationState.From(active));
+
+        var expiry = active.ValidUntil;
+        harness.Clock.Now = expiry;
+        harness.AssessmentService.FixedAssessment = PositionAssessment.Restore(
+            PositionAssessmentId.New(), previous.InputVersions, previous.RuleVersion, expiry,
+            expiry + harness.Settings.AssessmentRules.ValidityPeriod, previous.PortfolioRiskDecision,
+            previous.Result, previous.ReasonCodes);
+        var evaluated = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+
+        Assert.Equal(RecommendationApplicationResultKind.Published, harness.LastRecommendationKind);
+        Assert.NotEqual(active.Id, evaluated.Snapshot!.Recommendation!.Id);
+        var captured = harness.Comparisons.Results[(harness.UserId, harness.Position.Id, evaluated.Snapshot.Assessment.Id)].Comparison;
+        Assert.All(captured.Fields.Take(3), field => Assert.Equal(AssessmentComparisonStatus.Unchanged, field.Status));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Individual_market_inputs_survive_unrelated_H4_indicator_loss(bool unknownTrend)
+    {
+        var harness = CreateHarness();
+        var previous = CreateStructuredAssessment(harness, T0.AddMinutes(2));
+        harness.Comparisons.Baseline = new(previous, previous.CreatedAt,
+            AssessmentComparisonRules.From(harness.Settings.AssessmentRules), null);
+
+        var market = harness.Market.Snapshot;
+        var h4 = market.H4;
+        harness.Market.Snapshot = market with
+        {
+            Price = market.Price with { MarkPrice = 52m },
+            H4 = h4 with
+            {
+                Trend = unknownTrend ? MarketTrend.Unknown : MarketTrend.Bearish,
+                Rsi14 = null, Rsi14IsReliable = false, Atr14 = null, AtrIsReliable = false,
+                Support1 = 51.8m, Resistance1 = 52.2m
+            }
+        };
+
+        var outcome = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+
+        Assert.Equal(AssessmentDataQuality.Uncertain, outcome.Snapshot!.Assessment.Result.DataQuality.Market);
+        var comparison = Assert.Single(harness.Comparisons.Results).Value.Comparison;
+        Assert.Equal(unknownTrend ? AssessmentComparisonStatus.NotComparable : AssessmentComparisonStatus.Changed,
+            Assert.Single(comparison.Fields, field => field.Field == AssessmentComparisonField.Trend).Status);
+        Assert.All(comparison.Fields.Where(field => field.Field is AssessmentComparisonField.Support or
+            AssessmentComparisonField.Resistance or AssessmentComparisonField.Liquidation),
+            field => Assert.Equal(AssessmentComparisonStatus.Changed, field.Status));
+        Assert.True(comparison.MarketEvidence!.Levels);
+        Assert.True(comparison.MarketEvidence.Price);
+    }
+
     [Fact]
     public void Comparison_detects_trend_levels_risk_and_liquidation_and_isolates_bad_market_data()
     {
@@ -1002,6 +1114,7 @@ public sealed class PositionEvaluationServiceTests
             Account = account;
             Position = position;
             AsOf = asOf;
+            Clock = new FixedTimeProvider(asOf);
             Settings = settings;
             Policy = new RecordingPolicyProvider(policy);
             Positions = new RecordingPositionRepository
@@ -1042,7 +1155,7 @@ public sealed class PositionEvaluationServiceTests
                 Comparisons,
                 EvaluationOutbox,
                 settings,
-                new FixedTimeProvider(asOf));
+                Clock);
         }
 
         public UserId UserId { get; }
@@ -1064,6 +1177,7 @@ public sealed class PositionEvaluationServiceTests
         public RecordingEvaluationTransaction EvaluationTransaction { get; }
         public RecordingEvaluationEventOutbox EvaluationOutbox { get; }
         public RecommendationService RecommendationService { get; }
+        public FixedTimeProvider Clock { get; }
         public RecordingComparisonStore Comparisons { get; } = new();
         public PositionEvaluationService Service { get; }
         public RecommendationApplicationResultKind? LastRecommendationKind =>
@@ -1095,7 +1209,8 @@ public sealed class PositionEvaluationServiceTests
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private sealed class RecordingPositionRepository : IPositionRepository
