@@ -707,7 +707,8 @@ public sealed class PositionEvaluationServiceTests
         var outcome = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
 
         Assert.Equal(AssessmentDataQuality.Uncertain, outcome.Snapshot!.Assessment.Result.DataQuality.Market);
-        var comparison = Assert.Single(harness.Comparisons.Results).Value.Comparison;
+        var stored = Assert.Single(harness.Comparisons.Results).Value;
+        var comparison = stored.Comparison;
         Assert.Equal(unknownTrend ? AssessmentComparisonStatus.NotComparable : AssessmentComparisonStatus.Changed,
             Assert.Single(comparison.Fields, field => field.Field == AssessmentComparisonField.Trend).Status);
         Assert.All(comparison.Fields.Where(field => field.Field is AssessmentComparisonField.Support or
@@ -715,6 +716,14 @@ public sealed class PositionEvaluationServiceTests
             field => Assert.Equal(AssessmentComparisonStatus.Changed, field.Status));
         Assert.True(comparison.MarketEvidence!.Levels);
         Assert.True(comparison.MarketEvidence.Price);
+        var monitoring = Assert.IsType<PositionMonitoringChangesDocument>(stored.MonitoringChanges);
+        var expected = unknownTrend
+            ? new[] { "support", "resistance", "liquidation" }
+            : new[] { "trend", "support", "resistance", "liquidation" };
+        Assert.Equal(expected, monitoring.Changes.Select(change => change.Kind));
+        var publication = Assert.Single(harness.EvaluationOutbox.Events.OfType<PositionMonitoringRecordedEventV1>());
+        Assert.Equal(outcome.Snapshot.Assessment.Id.Value, publication.AssessmentId);
+        Assert.Equal(monitoring.Changes.AsEnumerable(), publication.Changes);
     }
 
     [Fact]

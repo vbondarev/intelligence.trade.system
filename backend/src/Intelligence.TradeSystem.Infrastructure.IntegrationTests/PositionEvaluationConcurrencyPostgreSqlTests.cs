@@ -175,8 +175,19 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
 
         var initialTime = T0.AddMinutes(3);
         var nextTime = T0.AddMinutes(4);
-        var neutral = InterestEvidence(initialTime.AddMinutes(-1), 0m, "neutral");
-        var falling = InterestEvidence(nextTime.AddMinutes(-1), -100m, "falling");
+        var settlement = nextTime.AddMinutes(-1);
+        var priorSettlement = settlement.AddHours(-8);
+        var neutral = InterestEvidence(initialTime.AddMinutes(-1), 0m, "neutral") with
+        {
+            Funding = new(priorSettlement, 0.0005m, 480, "neutral",
+                [new(priorSettlement.AddHours(-16), 0.0005m), new(priorSettlement.AddHours(-8), 0.0005m),
+                 new(priorSettlement, 0.0005m)]),
+        };
+        var falling = InterestEvidence(settlement, -100m, "falling") with
+        {
+            Funding = new(settlement, 0.0011m, 480, "positiveExtreme",
+                [new(priorSettlement.AddHours(-8), 0.0005m), new(priorSettlement, 0.0005m), new(settlement, 0.0011m)]),
+        };
         var initial = await RunEvaluationAsync(userId, position.Id, initialTime,
             context => new PositionEvaluationTransaction(context), monitoringEvidence: neutral);
 
@@ -212,6 +223,9 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
         var change = Assert.Single(comparison.MonitoringChanges!.Changes, x => x.Kind == "openInterest");
         Assert.Equal(("neutral", 0m), (change.Before.State, change.Before.Value!.Value));
         Assert.Equal(("falling", -100m), (change.After.State, change.After.Value!.Value));
+        var fundingChange = Assert.Single(comparison.MonitoringChanges.Changes, x => x.Kind == "funding");
+        Assert.Equal(new("funding", new("neutral", 0.0005m, priorSettlement, 480),
+            new("positiveExtreme", 0.0011m, settlement, 480)), fundingChange);
         var monitoringMessages = await verification.OutboxMessages
             .Where(x => x.EventType == ApplicationEventTypes.PositionMonitoringRecorded).ToArrayAsync();
         var message = Assert.Single(monitoringMessages, x => BelongsToUser(x, userId));

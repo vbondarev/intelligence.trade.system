@@ -1,4 +1,11 @@
 using System.Globalization;
+using System.Text.Json;
+using Intelligence.TradeSystem.Domain;
+using Intelligence.TradeSystem.Domain.Assessments;
+using Intelligence.TradeSystem.Domain.Identity;
+using Intelligence.TradeSystem.Domain.Snapshots;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Mapping;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
 using Intelligence.TradeSystem.Infrastructure.Security;
@@ -54,6 +61,78 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
     private const string PositionEvaluationSignalsMigration = "20261207150541_AddPositionEvaluationSignals";
     private const string PositionAssessmentComparisonsMigration = "20261207194628_AddPositionAssessmentComparisons";
     private const string PositionMonitoringMigration = "20261207221316_AddPositionMonitoring";
+
+    [Fact]
+    public async Task Monitoring_migration_preserves_existing_comparison_without_publishing_history()
+    {
+        await using var database = await CreateMigrationDatabaseAsync();
+        var owner = UserId.New();
+        var accountId = ExchangeAccountId.New();
+        var positionId = PositionId.New();
+        var previousId = PositionAssessmentId.New();
+        var assessmentId = PositionAssessmentId.New();
+        var observedAt = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+
+        var comparison = new PositionAssessmentComparison(
+            AssessmentComparisonRules.From(PositionAssessmentRules.Default), null, null,
+            [new(AssessmentComparisonField.Trend, AssessmentComparisonStatus.Changed, "Bullish", "Bearish", null)]);
+        var json = JsonSerializer.Serialize(comparison, PositionAssessmentJson.Options);
+
+        await using (var before = database.CreateContext())
+        {
+            await before.Database.MigrateAsync(PositionAssessmentComparisonsMigration);
+            before.ExchangeAccounts.Add(new()
+            {
+                Id = accountId.Value, UserId = owner.Value, ExchangeId = ExchangeId.Bybit,
+                ProviderAccountId = "h03-upgrade", DisplayName = "Архив", ConnectionStatus = ExchangeAccountConnectionStatus.Connected,
+                Version = 1,
+            });
+            before.Positions.Add(new()
+            {
+                Id = positionId.Value, ExchangeAccountId = accountId.Value, InstrumentId = "BTCUSDT",
+                PositionSide = PositionSide.Long, MarketCategory = MarketCategory.Linear, SettlementAsset = "USDT",
+                Size = 1m, FirstDetectedAt = observedAt, LastObservedAt = observedAt,
+                TrackingState = PositionTrackingState.Active, Version = 1,
+            });
+            before.PositionAssessments.AddRange(Assessment(previousId, observedAt), Assessment(assessmentId, observedAt.AddMinutes(1)));
+            await before.SaveChangesAsync();
+            await before.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO position_assessment_comparisons
+                    (assessment_id, position_id, previous_assessment_id, schema_version, result_json)
+                VALUES ({assessmentId.Value}, {positionId.Value}, {previousId.Value}, 1, CAST({json} AS jsonb))
+                """);
+        }
+
+        await using var after = database.CreateContext();
+        await after.Database.MigrateAsync();
+        Assert.Empty(await after.Database.GetPendingMigrationsAsync());
+        var stored = Assert.Single(await after.Set<PositionAssessmentComparisonEntity>().AsNoTracking().ToArrayAsync());
+        Assert.Equal(1, stored.SchemaVersion);
+        Assert.Equal(assessmentId.Value, stored.AssessmentId);
+        Assert.Equal(previousId.Value, stored.PreviousAssessmentId);
+        Assert.Null(stored.MonitoringEvidenceJson);
+        Assert.Null(stored.MonitoringChangesJson);
+        Assert.Null(stored.MonitoringOccurredAt);
+        using var original = JsonDocument.Parse(json);
+        using var upgraded = JsonDocument.Parse(stored.ResultJson);
+        Assert.True(JsonElement.DeepEquals(original.RootElement, upgraded.RootElement));
+        var repository = new PositionAssessmentComparisonStore(after, new PositionAssessmentRepository(after));
+        var restored = await repository.GetAsync(owner, positionId, assessmentId);
+        Assert.NotNull(restored);
+        Assert.Equal(previousId, restored.PreviousAssessmentId);
+        Assert.Equal(comparison.Fields.AsEnumerable(), restored.Comparison.Fields);
+        Assert.Null(restored.MonitoringChanges);
+        Assert.Empty(await after.OutboxMessages.ToArrayAsync());
+
+        PositionAssessmentEntity Assessment(PositionAssessmentId id, DateTimeOffset createdAt) => new()
+        {
+            Id = id.Value, PositionId = positionId.Value, ExchangeAccountId = accountId.Value, InstrumentId = "BTCUSDT",
+            PositionObservedAt = observedAt, PortfolioCalculatedAt = observedAt, MarketCapturedAt = observedAt,
+            RuleVersion = "assessment-v1", BasePolicyConfigurationVersion = "base-v1", BasePolicyConfigurationHash = "base-hash",
+            PolicyConfigurationVersion = "policy-v1", PolicyConfigurationHash = "policy-hash",
+            CreatedAt = createdAt, ValidUntil = createdAt.AddMinutes(5),
+        };
+    }
 
     private async Task<MigrationDatabaseScope> CreateMigrationDatabaseAsync()
     {
