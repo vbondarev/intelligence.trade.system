@@ -11,7 +11,11 @@ public sealed class PortfolioStateRepository(TradeSystemDbContext dbContext) : I
     public async Task<PortfolioState?> GetLatestAsync(
         UserId userId,
         ExchangeAccountId exchangeAccountId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await GetLatestVersionedAsync(userId, exchangeAccountId, cancellationToken))?.State;
+
+    public async Task<VersionedPortfolioState?> GetLatestVersionedAsync(
+        UserId userId, ExchangeAccountId exchangeAccountId, CancellationToken cancellationToken = default)
     {
         EnsureUserId(userId);
         var entity = await dbContext.PortfolioStates
@@ -33,7 +37,7 @@ public sealed class PortfolioStateRepository(TradeSystemDbContext dbContext) : I
             .OrderBy(position => position.Sequence)
             .ToArrayAsync(cancellationToken);
 
-        return PortfolioStateMapper.ToDomain(entity, positions);
+        return new(PortfolioStateMapper.ToDomain(entity, positions), entity.Id);
     }
 
     public async Task SaveAsync(

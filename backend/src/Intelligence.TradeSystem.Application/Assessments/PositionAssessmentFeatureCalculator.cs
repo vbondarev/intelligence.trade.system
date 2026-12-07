@@ -269,21 +269,28 @@ internal static class PositionAssessmentFeatureCalculator
         Position position,
         decimal? currentPrice,
         PositionSide side,
+        PositionAssessmentRules rules) =>
+        BuildLiquidation(position.LiquidationPrice, currentPrice, side, rules);
+
+    internal static PositionAssessmentLiquidationContext BuildLiquidation(
+        decimal? liquidationPrice,
+        decimal? currentPrice,
+        PositionSide side,
         PositionAssessmentRules rules)
     {
-        if (!position.LiquidationPrice.HasValue || currentPrice is not > 0m)
-            return new(position.LiquidationPrice, null, AssessmentLiquidationState.Unavailable);
+        if (!liquidationPrice.HasValue || currentPrice is not > 0m)
+            return new(liquidationPrice, null, AssessmentLiquidationState.Unavailable);
 
         var distance = side == PositionSide.Long
-            ? (currentPrice.Value - position.LiquidationPrice.Value) / currentPrice.Value * 100m
-            : (position.LiquidationPrice.Value - currentPrice.Value) / currentPrice.Value * 100m;
+            ? (currentPrice.Value - liquidationPrice.Value) / currentPrice.Value * 100m
+            : (liquidationPrice.Value - currentPrice.Value) / currentPrice.Value * 100m;
         var state = distance < 0m
             ? AssessmentLiquidationState.Invalid
             : distance <= rules.LiquidationDangerDistancePercent
                 ? AssessmentLiquidationState.Near
                 : AssessmentLiquidationState.Far;
 
-        return new(position.LiquidationPrice, distance, state);
+        return new(liquidationPrice, distance, state);
     }
 
     private static void AddDataQualityReasons(

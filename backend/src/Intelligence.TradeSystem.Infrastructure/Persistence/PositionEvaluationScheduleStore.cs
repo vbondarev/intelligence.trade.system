@@ -7,7 +7,11 @@ using NpgsqlTypes;
 
 namespace Intelligence.TradeSystem.Infrastructure.Persistence;
 
-internal sealed record PositionEvaluationLease(UserId UserId, PositionId PositionId, Guid Token);
+internal sealed record PositionEvaluationLease(UserId UserId, PositionId PositionId, Guid Token)
+{
+    internal bool Early { get; set; }
+    internal bool Started { get; set; }
+}
 
 internal sealed class PositionEvaluationScheduleStore(
     TradeSystemDbContext dbContext,
@@ -15,7 +19,7 @@ internal sealed class PositionEvaluationScheduleStore(
 {
     private readonly PositionEvaluationScheduleClock scheduleClock = clock;
 
-    private const string Eligibility = """
+    internal const string Eligibility = """
         a.exchange_id = 'Bybit' AND a.connection_status <> 'Disabled'
         AND p.market_category IN ('Spot', 'Linear', 'Inverse')
         """;
@@ -52,23 +56,15 @@ internal sealed class PositionEvaluationScheduleStore(
     }
 
     internal async Task<PositionEvaluationLease?> ClaimAsync(
-        TimeSpan leaseDuration, CancellationToken cancellationToken)
+        TimeSpan leaseDuration, CancellationToken cancellationToken, bool early = false)
     {
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var databaseTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
         var now = await scheduleClock.GetUtcNowAsync(databaseTransaction, cancellationToken);
         var token = Guid.NewGuid();
+        var candidate = early ? EarlyCandidates : ReserveCandidate;
         await using var command = CreateCommand(databaseTransaction, $"""
-            WITH candidate AS (
-                SELECT s.position_id, a.user_id
-                FROM position_evaluation_schedules s
-                JOIN positions p USING (position_id)
-                JOIN exchange_accounts a USING (exchange_account_id)
-                WHERE s.next_check_at <= @now AND (s.lease_until IS NULL OR s.lease_until <= @now)
-                    AND p.tracking_state <> 'Closed' AND {Eligibility}
-                ORDER BY s.next_check_at, s.position_id
-                LIMIT 1 FOR UPDATE OF s SKIP LOCKED
-            )
+            WITH candidate AS ({candidate})
             UPDATE position_evaluation_schedules s
             SET lease_token = @token, lease_until = @lease_until
             FROM candidate c
@@ -82,12 +78,62 @@ internal sealed class PositionEvaluationScheduleStore(
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             if (await reader.ReadAsync(cancellationToken))
-                lease = new(UserId.FromGuid(reader.GetGuid(0)), PositionId.FromGuid(reader.GetGuid(1)), token);
+                lease = new(UserId.FromGuid(reader.GetGuid(0)), PositionId.FromGuid(reader.GetGuid(1)), token) { Early = early };
         }
 
         await transaction.CommitAsync(cancellationToken);
         return lease;
     }
+
+    private static readonly string ReserveCandidate = $"""
+        SELECT s.position_id, a.user_id
+        FROM position_evaluation_schedules s
+        JOIN positions p USING (position_id)
+        JOIN exchange_accounts a USING (exchange_account_id)
+        WHERE s.next_check_at <= @now AND (s.lease_until IS NULL OR s.lease_until <= @now)
+            AND p.tracking_state <> 'Closed' AND {Eligibility}
+        ORDER BY s.next_check_at, s.position_id
+        LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+        """;
+
+    private static readonly string EarlyCandidates = $"""
+        WITH signal_candidate AS MATERIALIZED (
+            SELECT s.position_id, a.user_id, signal.requested_at
+            FROM position_evaluation_signals signal
+            JOIN position_evaluation_schedules s USING (position_id)
+            JOIN positions p USING (position_id)
+            JOIN exchange_accounts a USING (exchange_account_id)
+            WHERE signal.requested_at <= @now AND s.next_check_at > @now
+                AND (s.lease_until IS NULL OR s.lease_until <= @now)
+                AND p.tracking_state = 'Active' AND {Eligibility}
+            ORDER BY signal.requested_at, s.position_id
+            LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+        ), recommendation_candidate AS MATERIALIZED (
+            SELECT s.position_id, a.user_id, r.next_evaluation_at AS requested_at
+            FROM recommendations r
+            JOIN position_evaluation_schedules s USING (position_id)
+            JOIN positions p USING (position_id)
+            JOIN exchange_accounts a USING (exchange_account_id)
+            LEFT JOIN position_evaluation_signals signal USING (position_id)
+            WHERE r.status IN ('Active', 'Acknowledged')
+                AND r.continuation_context_json IS NOT NULL
+                AND r.next_evaluation_at <= @now AND r.valid_until > @now AND s.next_check_at > @now
+                AND (s.lease_until IS NULL OR s.lease_until <= @now)
+                AND p.tracking_state = 'Active' AND {Eligibility}
+                AND (signal.recommendation_id, signal.recommendation_due_at)
+                    IS DISTINCT FROM (r.recommendation_id, r.next_evaluation_at)
+            ORDER BY r.next_evaluation_at, s.position_id
+            LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+        )
+        SELECT due.position_id, due.user_id
+        FROM (
+            SELECT * FROM signal_candidate
+            UNION ALL
+            SELECT * FROM recommendation_candidate
+        ) AS due
+        ORDER BY due.requested_at, due.position_id
+        LIMIT 1
+        """;
 
     internal IPositionEvaluationScheduleCommit Bind(PositionEvaluationLease lease, TimeSpan interval) =>
         new ScheduleCommit(this, lease, interval);
@@ -105,7 +151,9 @@ internal sealed class PositionEvaluationScheduleStore(
         if (leaseUntil <= now)
             return false;
 
-        var assignment = excluded ? "" : "last_checked_at = @now, next_check_at = @next_check,";
+        var assignment = excluded ? "" : "last_checked_at = @now,";
+        if (!excluded && !lease.Early)
+            assignment += " next_check_at = @next_check,";
         await using var command = CreateOwnedCommand(databaseTransaction, lease, $"""
             UPDATE position_evaluation_schedules s SET {assignment}
                 lease_token = NULL, lease_until = NULL
@@ -114,7 +162,7 @@ internal sealed class PositionEvaluationScheduleStore(
                 AND a.user_id = @user_id AND s.lease_token = @token AND s.lease_until > @now
             """);
         command.Parameters.AddWithValue("now", now);
-        if (!excluded)
+        if (!excluded && !lease.Early)
             command.Parameters.AddWithValue("next_check", now + interval);
         var changed = await command.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

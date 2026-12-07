@@ -11,6 +11,8 @@ public sealed class TradeSystemDbContext(DbContextOptions<TradeSystemDbContext> 
         Set<ExchangeAccountCredentialEntity>();
     public DbSet<PositionEntity> Positions => Set<PositionEntity>();
     public DbSet<PositionEvaluationScheduleEntity> PositionEvaluationSchedules => Set<PositionEvaluationScheduleEntity>();
+    internal DbSet<PositionEvaluationSignalEntity> PositionEvaluationSignals => Set<PositionEvaluationSignalEntity>();
+    internal DbSet<PositionEvaluationPortfolioWorkEntity> PositionEvaluationPortfolioWork => Set<PositionEvaluationPortfolioWorkEntity>();
     public DbSet<PositionChangeEntity> PositionChanges => Set<PositionChangeEntity>();
     public DbSet<PortfolioStateEntity> PortfolioStates => Set<PortfolioStateEntity>();
     public DbSet<PortfolioPositionStateEntity> PortfolioPositionStates => Set<PortfolioPositionStateEntity>();

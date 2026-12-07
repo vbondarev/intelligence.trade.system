@@ -137,6 +137,10 @@ public sealed class PositionEvaluationService(
                 ? new(ScheduledPositionEvaluationOutcome.Succeeded)
                 : new(ScheduledPositionEvaluationOutcome.Failed, result.NotEvaluableReason);
         }
+        catch (EarlyReasonUnavailableException)
+        {
+            return new(ScheduledPositionEvaluationOutcome.Excluded);
+        }
         catch (MarketDataUnavailableException)
         {
             return new(ScheduledPositionEvaluationOutcome.Failed, Failure: ScheduledPositionEvaluationFailure.MarketUnavailable);
@@ -159,17 +163,27 @@ public sealed class PositionEvaluationService(
         CancellationToken cancellationToken)
     {
         var positionId = position.Value.Id;
-        var portfolio = await portfolioStateRepository.GetLatestAsync(
-            userId,
-            account.Value.Id,
-            cancellationToken);
+        var preflight = schedule as IPositionEvaluationSchedulePreflight;
+        var versionedPortfolio = preflight is null
+            ? null
+            : await portfolioStateRepository.GetLatestVersionedAsync(userId, account.Value.Id, cancellationToken);
+        var portfolio = preflight is null
+            ? await portfolioStateRepository.GetLatestAsync(userId, account.Value.Id, cancellationToken)
+            : versionedPortfolio?.State;
+        var portfolioMatches = portfolio is not null && HasConsistentPortfolioPosition(position.Value, portfolio);
+        if (preflight is not null &&
+            !await preflight.StartAsync(userId, position, account, versionedPortfolio, portfolioMatches, cancellationToken))
+        {
+            throw new EarlyReasonUnavailableException();
+        }
+
         if (portfolio is null)
         {
             return PositionEvaluationResult.NotEvaluable(
                 PositionEvaluationNotEvaluableReason.PortfolioUnavailable);
         }
 
-        if (!HasConsistentPortfolioPosition(position.Value, portfolio))
+        if (!portfolioMatches)
         {
             return PositionEvaluationResult.NotEvaluable(
                 PositionEvaluationNotEvaluableReason.PortfolioInconsistent);
@@ -243,11 +257,14 @@ public sealed class PositionEvaluationService(
                         "The exchange account evaluation snapshot became stale before persistence.");
                 }
 
-                var lockedPortfolio = await portfolioStateRepository.GetLatestAsync(
-                    userId,
-                    account.Value.Id,
-                    persistenceCancellationToken);
+                var lockedVersionedPortfolio = preflight is null
+                    ? null
+                    : await portfolioStateRepository.GetLatestVersionedAsync(userId, account.Value.Id, persistenceCancellationToken);
+                var lockedPortfolio = preflight is null
+                    ? await portfolioStateRepository.GetLatestAsync(userId, account.Value.Id, persistenceCancellationToken)
+                    : lockedVersionedPortfolio?.State;
                 if (lockedPortfolio is null ||
+                    lockedVersionedPortfolio?.Id != versionedPortfolio?.Id ||
                     !HasSameEvaluationInputs(portfolio, lockedPortfolio) ||
                     !HasConsistentPortfolioPosition(lockedPosition.Value, lockedPortfolio))
                 {
@@ -303,6 +320,8 @@ public sealed class PositionEvaluationService(
                 persistedAssessment,
                 recommendationResult.Recommendation));
     }
+
+    private sealed class EarlyReasonUnavailableException : Exception;
 
     private sealed class ScheduleLeaseLostException : Exception;
 
