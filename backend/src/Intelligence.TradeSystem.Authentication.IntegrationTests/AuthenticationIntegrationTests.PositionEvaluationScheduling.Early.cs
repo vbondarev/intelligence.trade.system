@@ -265,4 +265,123 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Equal(2, run.Market.Calls);
             Assert.Equal(2, await run.Db.PositionEvaluationSchedules.CountAsync(row => row.LastSucceededAt != null));
         }, earlyTriggers: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Early_backlog_preserves_plan_and_budget_after_rate_limit_or_timeout(bool timeout) =>
+        WithScheduleRegressionAsync(async run =>
+        {
+            var planned = run.Position.Id.Value;
+            var candidates = new Dictionary<Guid, (Guid Owner, Guid Account)>();
+            for (var index = 0; index < 3; index++)
+            {
+                var owner = Guid.NewGuid();
+                var position = await SeedScheduledPositionAsync(
+                    run.DbOptions, run.InitialTime, owner, completePortfolio: true);
+                candidates.Add(position.Id.Value, (owner, position.ExchangePositionKey.ExchangeAccountId.Value));
+            }
+
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(0, run.Market.Calls);
+            await run.Db.PositionEvaluationSchedules.Where(row => row.PositionId == planned)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.NextCheckAt, run.InitialTime));
+
+            await using var scope = run.ScopeFactory.CreateAsyncScope();
+            var signals = scope.ServiceProvider.GetRequiredService<PositionEvaluationSignalStore>();
+            foreach (var (positionId, candidate) in candidates)
+                await signals.RecordLifecycleAsync(candidate.Owner, candidate.Account, positionId, 1, default);
+
+            run.Market.BeforeSnapshot = ct => run.Market.Calls != 1
+                ? Task.CompletedTask
+                : timeout
+                    ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                    : Task.FromException(new MarketDataUnavailableException("Bybit 10006: Too many visits"));
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(1, run.Market.Calls);
+            var failed = await run.Db.PositionEvaluationSchedules.AsNoTracking()
+                .SingleAsync(row => row.LastCheckedAt != null && row.LastSucceededAt == null);
+            Assert.Contains(failed.PositionId, candidates.Keys);
+            Assert.Equal(run.InitialTime + RegressionInterval, failed.NextCheckAt);
+            Assert.Null(failed.LeaseToken);
+
+            var failedCandidate = candidates[failed.PositionId];
+            await signals.RecordLifecycleAsync(failedCandidate.Owner, failedCandidate.Account, failed.PositionId, 1, default);
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(2, run.Market.Calls);
+            Assert.Equal(run.InitialTime, (await ReadScheduleAsync(run.Db, planned)).LastSucceededAt);
+
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(3, run.Market.Calls);
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(4, run.Market.Calls);
+            await run.Worker.SweepAsync(default);
+            Assert.Equal(4, run.Market.Calls);
+            var preserved = await ReadScheduleAsync(run.Db, failed.PositionId);
+            Assert.Equal(failed.NextCheckAt, preserved.NextCheckAt);
+            Assert.Null(preserved.LastSucceededAt);
+            Assert.Equal(3, await run.Db.PositionEvaluationSchedules.CountAsync(row => row.LastSucceededAt != null));
+        }, earlyTriggers: true);
+
+    [Fact]
+    public Task First_signal_and_discovery_wait_under_parent_lock_and_create_one_schedule() =>
+        WithScheduleRegressionAsync(async run =>
+        {
+            var positionId = run.Position.Id.Value;
+            var accountId = run.Position.ExchangePositionKey.ExchangeAccountId.Value;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var ct = deadline.Token;
+
+            await using var signalScope = run.ScopeFactory.CreateAsyncScope();
+            await using var discoveryScope = run.ScopeFactory.CreateAsyncScope();
+            var signalDb = signalScope.ServiceProvider.GetRequiredService<TradeSystemDbContext>();
+            var discoveryDb = discoveryScope.ServiceProvider.GetRequiredService<TradeSystemDbContext>();
+            await signalDb.Database.OpenConnectionAsync(ct);
+            await discoveryDb.Database.OpenConnectionAsync(ct);
+            var signalPid = await signalDb.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"").SingleAsync(ct);
+            var discoveryPid = await discoveryDb.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"").SingleAsync(ct);
+
+            // Воссоздаём блокировку позиции входом сохранения оценки либо reconciliation.
+            await using var positionLock = await run.Db.Database.BeginTransactionAsync(ct);
+            await run.Db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT position_id FROM positions WHERE position_id = {positionId} FOR UPDATE", ct);
+
+            var signal = signalScope.ServiceProvider.GetRequiredService<PositionEvaluationSignalStore>()
+                .RecordLifecycleAsync(userId, accountId, positionId, 1, ct);
+            var discovery = discoveryScope.ServiceProvider.GetRequiredService<PositionEvaluationScheduleStore>()
+                .DiscoverAsync(null, 1, RegressionInterval, ct);
+            var writers = Task.WhenAll(signal, discovery);
+
+            // Наблюдаем настоящие ожидания блокировок. До их появления транзакция остаётся открытой.
+            await using var observer = new TradeSystemDbContext(run.DbOptions);
+            var waiting = 0;
+            try
+            {
+                while (waiting < 2 && !writers.IsCompleted)
+                {
+                    waiting = await observer.Database.SqlQuery<int>($"""
+                        SELECT count(*)::integer AS "Value"
+                        FROM pg_stat_activity
+                        WHERE pid IN ({signalPid}, {discoveryPid}) AND wait_event_type = 'Lock'
+                        """).SingleAsync(ct);
+                    if (waiting < 2)
+                        await Task.Delay(20, ct);
+                }
+            }
+            finally
+            {
+                await positionLock.RollbackAsync(CancellationToken.None);
+            }
+
+            await writers.WaitAsync(ct);
+            Assert.Equal(2, waiting);
+            var schedule = await run.Db.PositionEvaluationSchedules.AsNoTracking().SingleAsync(ct);
+            var persisted = await run.Db.PositionEvaluationSignals.AsNoTracking().SingleAsync(ct);
+            Assert.Equal(positionId, schedule.PositionId);
+            Assert.Equal(positionId, persisted.PositionId);
+            Assert.Equal(run.InitialTime + RegressionInterval, schedule.NextCheckAt);
+            Assert.Null(schedule.LeaseToken);
+            Assert.Equal(1, persisted.LifecycleSeen);
+            Assert.Equal(run.InitialTime, persisted.LifecycleRequestedAt);
+        }, earlyTriggers: true);
 }
