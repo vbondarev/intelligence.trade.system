@@ -149,11 +149,19 @@ Endpoints для пользовательских данных использу�
 позиции, созданию assessment или созданию recommendation.
 
 Результат упорядочен newest-first по `occurredAt`, затем по внутреннему rank
-типа (`recommendation`, `evaluation`, `positionChange`) и source identity
-внутри типа. Cursor opaque и versioned; клиент передаёт только `nextCursor`
-из предыдущей страницы. `pageSize` использует общий диапазон и default cursor
-pagination. Query-параметр `type` repeatable, дедуплицируется и ограничивает
-источники item; без него выбираются все начальные типы.
+типа (`monitoring`, `recommendation`, `evaluation`, `positionChange`) и source identity
+внутри типа. Cursor opaque и versioned. Клиент передаёт `nextCursor`
+из предыдущей страницы с тем же фильтром. `pageSize` использует общий диапазон
+и default cursor pagination. Повторяемый `type` дедуплицируется и ограничивает
+источники. Без `type` выбираются прежние три типа, а выданные ранее курсоры
+продолжают такую выборку.
+
+Записи H‑04 включаются явным `type=monitoring`, отдельно или вместе с другими
+значениями `type`. Их `occurredAt` — время оценки. Поле `monitoring` содержит
+`assessmentId`, `previousAssessmentId` и массив `changes`. Для каждого
+`kind` передаются `before` и `after` со `state`. Для рыночных изменений
+доступны `value` и `observedAt`. OI передаётся в процентах за час, funding —
+долей за начисление с `periodMinutes`. JSON старых типов остаётся прежним.
 
 Отсутствующая и чужая позиция имеют одинаковый `404 resource_not_found`.
 Lifecycle timestamps recommendation (acknowledged, dismissed, superseded,

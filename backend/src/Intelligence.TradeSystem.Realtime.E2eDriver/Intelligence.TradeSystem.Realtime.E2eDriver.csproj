@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Intelligence.TradeSystem.Infrastructure\Intelligence.TradeSystem.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

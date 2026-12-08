@@ -1,3 +1,4 @@
+using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Decisions;
@@ -11,6 +12,7 @@ public enum PositionTimelineItemKind
     PositionChange,
     Evaluation,
     Recommendation,
+    Monitoring,
 }
 
 public sealed class PositionTimelineQuery
@@ -77,10 +79,11 @@ public readonly record struct PositionTimelineCursor
                 sourceId is not null || positionChangeSequence is not > 0:
                 throw new ArgumentException(
                     "A position-change cursor requires a positive sequence and no source ID.");
-            case PositionTimelineItemKind.Evaluation or PositionTimelineItemKind.Recommendation when
+            case PositionTimelineItemKind.Evaluation or PositionTimelineItemKind.Recommendation or
+                PositionTimelineItemKind.Monitoring when
                 sourceId is not { } source || source == Guid.Empty || positionChangeSequence is not null:
                 throw new ArgumentException(
-                    "An evaluation or recommendation cursor requires a source ID and no position-change sequence.");
+                    "This timeline cursor requires a source ID and no position-change sequence.");
         }
 
         OccurredAt = occurredAt;
@@ -103,7 +106,10 @@ public sealed record PositionTimelinePage(
 public sealed record PositionTimelineCandidates(
     IReadOnlyList<PositionTimelineItem> PositionChanges,
     IReadOnlyList<PositionTimelineItem> Evaluations,
-    IReadOnlyList<PositionTimelineItem> Recommendations);
+    IReadOnlyList<PositionTimelineItem> Recommendations)
+{
+    public IReadOnlyList<PositionTimelineItem> Monitoring { get; init; } = [];
+}
 
 public sealed record PositionTimelineItem(
     PositionTimelineItemKind Kind,
@@ -112,6 +118,8 @@ public sealed record PositionTimelineItem(
     PositionTimelineEvaluation? Evaluation,
     PositionTimelineRecommendation? Recommendation)
 {
+    public PositionTimelineMonitoring? Monitoring { get; init; }
+
     public static PositionTimelineItem ForPositionChange(
         DateTimeOffset occurredAt,
         PositionTimelinePositionChange change) =>
@@ -124,6 +132,14 @@ public sealed record PositionTimelineItem(
     public static PositionTimelineItem ForRecommendation(
         PositionTimelineRecommendation recommendation) =>
         new(PositionTimelineItemKind.Recommendation, recommendation.CreatedAt, null, null, recommendation);
+
+    public static PositionTimelineItem ForMonitoring(
+        DateTimeOffset occurredAt,
+        PositionTimelineMonitoring monitoring) =>
+        new(PositionTimelineItemKind.Monitoring, occurredAt, null, null, null)
+        {
+            Monitoring = monitoring,
+        };
 
     public PositionTimelineCursor ToCursor() => Kind switch
     {
@@ -142,9 +158,19 @@ public sealed record PositionTimelineItem(
             Kind,
             Recommendation!.Id.Value,
             null),
+        PositionTimelineItemKind.Monitoring => new(
+            OccurredAt,
+            Kind,
+            Monitoring!.AssessmentId.Value,
+            null),
         _ => throw new InvalidOperationException($"Unsupported timeline item kind '{Kind}'."),
     };
 }
+
+public sealed record PositionTimelineMonitoring(
+    PositionAssessmentId AssessmentId,
+    PositionAssessmentId PreviousAssessmentId,
+    IReadOnlyList<PositionMonitoringChange> Changes);
 
 public sealed record PositionTimelinePositionChange(
     int Sequence,

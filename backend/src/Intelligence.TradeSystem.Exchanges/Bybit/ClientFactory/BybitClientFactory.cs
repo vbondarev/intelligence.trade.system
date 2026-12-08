@@ -13,6 +13,11 @@ public static class BybitClientFactory
 {
     public static IBybitRestClient CreatePublicClient() => new BybitRestClient(static _ => { });
 
+    internal static IBybitRestClient CreatePublicDerivativesHistoryClient() => new BybitRestClient(options =>
+    {
+        options.OutputOriginalData = true;
+    });
+
     internal static IBybitRestClient CreateInstrumentPricePrecisionClient() => new BybitRestClient(options =>
     {
         options.OutputOriginalData = true;

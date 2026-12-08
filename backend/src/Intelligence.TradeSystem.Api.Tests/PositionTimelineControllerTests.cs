@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Intelligence.TradeSystem.Api.Contracts.V1.Common;
 using Intelligence.TradeSystem.Api.Contracts.V1.Positions;
 using Intelligence.TradeSystem.Api.Serialization;
@@ -56,6 +57,7 @@ public sealed class PositionTimelineControllerTests : IClassFixture<ApiWebApplic
         body!.Items.Should().HaveCount(2);
         body.Items.Should().OnlyContain(item => item.Type == PositionTimelineItemTypeV1.Evaluation);
         body.Items.Should().OnlyContain(item => item.PositionChange == null && item.Recommendation == null);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("\"monitoring\"");
         body.HasMore.Should().BeTrue();
         body.NextCursor.Should().NotBeNullOrWhiteSpace();
         PositionTimelineCursorCodec.TryDecode(body.NextCursor!, out var decodedCursor).Should().BeTrue();
@@ -66,6 +68,89 @@ public sealed class PositionTimelineControllerTests : IClassFixture<ApiWebApplic
         capturedQuery.PageSize.Should().Be(2);
         capturedQuery.SelectedKinds.Should().Equal(PositionTimelineItemKind.Evaluation);
         store.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData("", false, false)]
+    [InlineData("?type=monitoring&type=monitoring", true, false)]
+    [InlineData("?type=monitoring&type=positionChange", true, true)]
+    [InlineData("?cursor=AQjfF9fc0SAACgAAACo", false, true)]
+    public async Task Get_requires_explicit_monitoring_opt_in_and_preserves_v1_cursor(
+        string queryString,
+        bool expectsMonitoring,
+        bool verifyPositionChange)
+    {
+        var userId = UserId.New();
+        var occurredAt = new DateTimeOffset(2026, 9, 21, 12, 0, 0, TimeSpan.Zero);
+        var assessmentId = PositionAssessmentId.New();
+        var previousId = PositionAssessmentId.New();
+        var monitoring = PositionTimelineItem.ForMonitoring(
+            occurredAt,
+            new(assessmentId, previousId,
+                [
+                    new("funding", new("neutral", 0m, occurredAt.AddHours(-8), 480),
+                        new("positiveExtreme", 0.002m, occurredAt, 480)),
+                    new("portfolioRisk", new("allowed"), new("blocked")),
+                ]));
+        var change = CreatePositionChange();
+        var store = new Mock<IPositionTimelineReadStore>(MockBehavior.Strict);
+        PositionTimelineQuery? captured = null;
+        store.Setup(x => x.ReadCandidatesAsync(userId, It.IsAny<PositionTimelineQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((UserId _, PositionTimelineQuery query, CancellationToken _) =>
+            {
+                captured = query;
+                return new PositionTimelineCandidates(
+                    query.Includes(PositionTimelineItemKind.PositionChange) ? [change] : [], [], [])
+                {
+                    Monitoring = query.Includes(PositionTimelineItemKind.Monitoring) ? [monitoring] : [],
+                };
+            });
+        using var client = CreateClient(userId, store.Object);
+
+        using var response = await client.GetAsync($"/api/v1/positions/{Guid.NewGuid()}/timeline{queryString}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        captured.Should().NotBeNull();
+        captured!.SelectedKinds.Count(kind => kind == PositionTimelineItemKind.Monitoring)
+            .Should().Be(expectsMonitoring ? 1 : 0);
+        if (!expectsMonitoring)
+        {
+            captured.SelectedKinds.Should().Equal(
+                PositionTimelineItemKind.PositionChange,
+                PositionTimelineItemKind.Evaluation,
+                PositionTimelineItemKind.Recommendation);
+        }
+        if (queryString.Contains("cursor=", StringComparison.Ordinal))
+        {
+            captured.Cursor.Should().Be(new PositionTimelineCursor(
+                occurredAt, PositionTimelineItemKind.PositionChange, null, 42));
+        }
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var items = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        if (verifyPositionChange || !expectsMonitoring)
+        {
+            var oldItem = items.Single(item => item.GetProperty("type").GetString() == "positionChange");
+            oldItem.TryGetProperty("monitoring", out _).Should().BeFalse();
+            oldItem.GetProperty("evaluation").ValueKind.Should().Be(JsonValueKind.Null);
+            oldItem.GetProperty("recommendation").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        if (expectsMonitoring)
+        {
+            var item = items.Single(item => item.GetProperty("type").GetString() == "monitoring")
+                .GetProperty("monitoring");
+            item.GetProperty("assessmentId").GetGuid().Should().Be(assessmentId.Value);
+            item.GetProperty("previousAssessmentId").GetGuid().Should().Be(previousId.Value);
+            var changes = item.GetProperty("changes");
+            changes[0].GetProperty("kind").GetString().Should().Be("funding");
+            changes[0].GetProperty("before").GetProperty("value").GetDecimal().Should().Be(0m);
+            var after = changes[0].GetProperty("after");
+            after.GetProperty("state").GetString().Should().Be("positiveExtreme");
+            after.GetProperty("value").GetDecimal().Should().Be(0.002m);
+            after.GetProperty("observedAt").GetDateTimeOffset().Should().Be(occurredAt);
+            after.GetProperty("periodMinutes").GetInt32().Should().Be(480);
+            changes[1].GetProperty("after").TryGetProperty("value", out _).Should().BeFalse();
+        }
     }
 
     [Fact]

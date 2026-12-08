@@ -85,6 +85,7 @@ internal static class PositionTimelineQueryParser
                 "positionChange" => PositionTimelineItemKind.PositionChange,
                 "evaluation" => PositionTimelineItemKind.Evaluation,
                 "recommendation" => PositionTimelineItemKind.Recommendation,
+                "monitoring" => PositionTimelineItemKind.Monitoring,
                 _ => (PositionTimelineItemKind?)null,
             };
             if (kind is null)

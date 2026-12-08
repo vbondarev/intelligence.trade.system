@@ -52,7 +52,8 @@ public sealed class PositionTimelineSwaggerTests : IClassFixture<ApiWebApplicati
         explode.Should().BeTrue();
         type.GetProperty("schema").GetProperty("items").GetProperty("enum")
             .EnumerateArray().Select(value => value.GetString())
-            .Should().Equal("positionChange", "evaluation", "recommendation");
+            .Should().Equal("positionChange", "evaluation", "recommendation", "monitoring");
+        type.GetProperty("description").GetString().Should().Contain("type=monitoring");
 
         var cursor = parameters.EnumerateArray()
             .Single(parameter => parameter.GetProperty("name").GetString() == "cursor");
@@ -72,6 +73,14 @@ public sealed class PositionTimelineSwaggerTests : IClassFixture<ApiWebApplicati
             item,
             "recommendation",
             "#/components/schemas/PositionTimelineRecommendationResponse");
+        var monitoring = item.GetProperty("properties").GetProperty("monitoring");
+        monitoring.GetProperty("allOf")[0].GetProperty("$ref").GetString()
+            .Should().Be("#/components/schemas/PositionTimelineMonitoringResponse");
+        monitoring.GetProperty("description").GetString().Should().Contain("type=monitoring");
+        schemas.GetProperty("PositionTimelineItemTypeV1").GetProperty("enum")
+            .EnumerateArray().Select(value => value.GetString()).Should().Contain("monitoring");
+        schemas.GetProperty("PositionTimelineMonitoringResponse").GetProperty("properties")
+            .GetProperty("changes").GetProperty("minItems").GetInt32().Should().Be(1);
     }
 
     private static void AssertNullableReferenceProperty(

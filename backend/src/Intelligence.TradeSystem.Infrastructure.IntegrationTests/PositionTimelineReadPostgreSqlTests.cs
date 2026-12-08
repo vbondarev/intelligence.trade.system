@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json;
+using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Application.Portfolio.Timeline;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
@@ -9,6 +10,7 @@ using Intelligence.TradeSystem.Domain.Recommendations;
 using Intelligence.TradeSystem.Domain.Snapshots;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
+using Intelligence.TradeSystem.Infrastructure.Persistence.Mapping;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -24,6 +26,8 @@ public sealed class PositionTimelineReadPostgreSqlTests(
 {
     private static readonly DateTimeOffset T0 = new(2026, 9, 21, 12, 0, 0, TimeSpan.Zero);
     private const int RepresentativeTimelineRows = 24;
+    private const string MonitoringTable = "position_assessment_comparisons";
+    private const string MonitoringIndex = "ix_assessment_comparisons_monitoring";
     private static readonly string[] TimelineSourceTables =
         ["position_changes", "position_assessments", "recommendations"];
 
@@ -129,6 +133,7 @@ public sealed class PositionTimelineReadPostgreSqlTests(
             const int pageSize = 2;
 
             await repository.ReadCandidatesAsync(owner, CreateQuery(positionId, pageSize));
+            Assert.DoesNotContain(interceptor.Commands, command => command.Sql.Contains(MonitoringTable));
             AssertSourceSql(
                 interceptor.Commands,
                 "position_changes",
@@ -252,6 +257,26 @@ public sealed class PositionTimelineReadPostgreSqlTests(
                 pageSize + 1);
             Assert.Contains("\"Node Type\": \"Sort\"", changesWithoutIndex);
             Assert.Contains("\"Node Type\": \"Sort\"", recommendationsWithoutIndex);
+
+            interceptor.Commands.Clear();
+            var monitoringOnly = new[] { PositionTimelineItemKind.Monitoring };
+            var monitoringCandidates = await repository.ReadCandidatesAsync(
+                owner,
+                CreateQuery(positionId, pageSize, kinds: monitoringOnly));
+            Assert.Equal(pageSize + 1, monitoringCandidates!.Monitoring.Count);
+            AssertSourceSql(interceptor.Commands, MonitoringTable, "monitoring_occurred_at", "assessment_id",
+                pageSize + 1, expectsCursor: false);
+            var monitoringCommand = GetSourceCommand(interceptor.Commands, MonitoringTable);
+            Assert.Contains("monitoring_occurred_at IS NOT NULL", monitoringCommand.Sql);
+            var monitoringPlan = await ExplainCapturedCommandAsync(context, monitoringCommand);
+            WriteExplainEvidence(MonitoringTable, monitoringPlan);
+            AssertPlanIsBounded(monitoringPlan, MonitoringIndex, pageSize + 1);
+
+            interceptor.Commands.Clear();
+            await repository.ReadCandidatesAsync(
+                owner,
+                CreateQuery(positionId, pageSize, monitoringCandidates.Monitoring[0].ToCursor(), monitoringOnly));
+            AssertCursorSql(interceptor.Commands, MonitoringTable, "assessment_id", pageSize + 1);
         }
         finally
         {
@@ -304,6 +329,54 @@ public sealed class PositionTimelineReadPostgreSqlTests(
                 command =>
                     command.Sql.Contains(table, StringComparison.OrdinalIgnoreCase) &&
                     command.Sql.Contains(" OR ", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public async Task Monitoring_is_scoped_to_closed_position_owner_and_pages_through_all_four_ranks()
+    {
+        var owner = UserId.New();
+        var positionId = PositionId.New();
+        var ids = TimelineIds.Create();
+        await using (var setup = fixture.CreateContext())
+        {
+            await SeedTraversalDatasetAsync(setup, owner, positionId, ids);
+            var position = await setup.Positions.SingleAsync(row => row.Id == positionId.Value);
+            position.TrackingState = PositionTrackingState.Closed;
+            position.ClosedAt = T0.AddMinutes(2);
+            position.Size = 0m;
+            setup.Set<PositionAssessmentComparisonEntity>().AddRange(
+                CreateMonitoring(positionId, ids.A3, ids.A2, T0.AddMinutes(2)),
+                CreateMonitoring(positionId, ids.A4, ids.A3, T0.AddMinutes(2)));
+            await setup.SaveChangesAsync();
+        }
+
+        await using var context = fixture.CreateContext();
+        var service = new PositionTimelineService(new PositionTimelineReadRepository(context));
+        var allKinds = Enum.GetValues<PositionTimelineItemKind>();
+        var pages = await ReadAllPagesAsync(service, owner, positionId, 1, allKinds);
+        var actual = pages.SelectMany(page => page.Items).Select(GetStableIdentity).ToArray();
+        Assert.Equal(
+            [
+                $"M:{ids.A4}", $"M:{ids.A3}", $"R:{ids.R4}", $"R:{ids.R3}",
+                $"A:{ids.A4}", $"A:{ids.A3}", "C:4", "C:3",
+                $"R:{ids.R2}", $"A:{ids.A2}", "C:2",
+                $"R:{ids.R1}", $"A:{ids.A1}", "C:1",
+            ],
+            actual);
+        Assert.Equal(actual.Length, actual.Distinct(StringComparer.Ordinal).Count());
+        Assert.False(pages[^1].HasMore);
+
+        var monitoringQuery = CreateQuery(positionId, 10, kinds: [PositionTimelineItemKind.Monitoring]);
+        var monitoring = await service.GetAsync(owner, monitoringQuery);
+        Assert.Equal([ $"M:{ids.A4}", $"M:{ids.A3}" ], monitoring!.Items.Select(GetStableIdentity));
+        var latest = monitoring.Items[0].Monitoring!;
+        Assert.Equal(ids.A3, latest.PreviousAssessmentId.Value);
+        var change = Assert.Single(latest.Changes);
+        Assert.Equal("openInterest", change.Kind);
+        Assert.Equal(2m, change.After.Value);
+        Assert.Null(await service.GetAsync(UserId.New(), monitoringQuery));
+        Assert.Null(await service.GetAsync(owner,
+            CreateQuery(PositionId.New(), 10, kinds: [PositionTimelineItemKind.Monitoring])));
     }
 
     [Fact]
@@ -389,13 +462,14 @@ public sealed class PositionTimelineReadPostgreSqlTests(
         PositionTimelineService service,
         UserId owner,
         PositionId positionId,
-        int pageSize)
+        int pageSize,
+        IEnumerable<PositionTimelineItemKind>? kinds = null)
     {
         var pages = new List<PositionTimelinePage>();
         PositionTimelineCursor? cursor = null;
         do
         {
-            var page = await service.GetAsync(owner, CreateQuery(positionId, pageSize, cursor));
+            var page = await service.GetAsync(owner, CreateQuery(positionId, pageSize, cursor, kinds));
             Assert.NotNull(page);
             pages.Add(page!);
             cursor = page.NextCursor;
@@ -543,6 +617,7 @@ public sealed class PositionTimelineReadPostgreSqlTests(
         var accountId = ExchangeAccountId.New();
         context.ExchangeAccounts.Add(CreateAccount(accountId, owner, "plan-owner"));
         context.Positions.Add(CreatePosition(positionId, accountId));
+        Guid? previousAssessmentId = null;
         for (var index = 1; index <= RepresentativeTimelineRows; index++)
         {
             var occurredAt = T0.AddMinutes(index);
@@ -554,6 +629,12 @@ public sealed class PositionTimelineReadPostgreSqlTests(
                 : Guid.Parse($"20000000-0000-0000-0000-{index:D12}");
             context.PositionChanges.Add(CreateChange(positionId, index, occurredAt));
             context.PositionAssessments.Add(CreateAssessment(positionId, accountId, assessmentId, occurredAt));
+            if (previousAssessmentId is { } previous)
+            {
+                context.Set<PositionAssessmentComparisonEntity>().Add(
+                    CreateMonitoring(positionId, assessmentId, previous, occurredAt));
+            }
+            previousAssessmentId = assessmentId;
             context.Recommendations.Add(CreateRecommendation(
                 positionId,
                 assessmentId,
@@ -565,13 +646,17 @@ public sealed class PositionTimelineReadPostgreSqlTests(
         {
             var noisePositionId = PositionId.New();
             var assessmentId = Guid.NewGuid();
+            var previous = Guid.NewGuid();
             context.Positions.Add(CreatePosition(noisePositionId, accountId));
             context.PositionChanges.Add(CreateChange(noisePositionId, 1, T0.AddDays(-index)));
+            context.PositionAssessments.Add(CreateAssessment(noisePositionId, accountId, previous, T0.AddDays(-index).AddMinutes(-1)));
             context.PositionAssessments.Add(CreateAssessment(
                 noisePositionId,
                 accountId,
                 assessmentId,
                 T0.AddDays(-index)));
+            context.Set<PositionAssessmentComparisonEntity>().Add(
+                CreateMonitoring(noisePositionId, assessmentId, previous, T0.AddDays(-index)));
             context.Recommendations.Add(CreateRecommendation(
                 noisePositionId,
                 assessmentId,
@@ -614,6 +699,25 @@ public sealed class PositionTimelineReadPostgreSqlTests(
         await context.Database.ExecuteSqlRawAsync("ANALYZE position_changes;");
         await context.Database.ExecuteSqlRawAsync("ANALYZE position_assessments;");
         await context.Database.ExecuteSqlRawAsync("ANALYZE recommendations;");
+        await context.Database.ExecuteSqlRawAsync("ANALYZE position_assessment_comparisons;");
+    }
+
+    private static async Task<string> ExplainCapturedCommandAsync(
+        TradeSystemDbContext context,
+        CapturedCommand captured)
+    {
+        await context.Database.OpenConnectionAsync();
+        await using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + captured.Sql;
+        foreach (var (name, value) in captured.Parameters)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        return Convert.ToString(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture)!;
     }
 
     private async Task<string> ExplainTimelineSourceAsync(
@@ -767,6 +871,7 @@ public sealed class PositionTimelineReadPostgreSqlTests(
         PositionTimelineItemKind.PositionChange => $"C:{item.PositionChange!.Sequence}",
         PositionTimelineItemKind.Evaluation => $"A:{item.Evaluation!.Id.Value}",
         PositionTimelineItemKind.Recommendation => $"R:{item.Recommendation!.Id.Value}",
+        PositionTimelineItemKind.Monitoring => $"M:{item.Monitoring!.AssessmentId.Value}",
         _ => throw new ArgumentOutOfRangeException(nameof(item)),
     };
 
@@ -843,6 +948,26 @@ public sealed class PositionTimelineReadPostgreSqlTests(
             CreatedAt = createdAt,
             ValidUntil = createdAt.AddHours(1),
             PortfolioRiskDecision = RiskIncreaseDecision.Blocked,
+        };
+
+    private static PositionAssessmentComparisonEntity CreateMonitoring(
+        PositionId positionId,
+        Guid assessmentId,
+        Guid previousAssessmentId,
+        DateTimeOffset occurredAt) =>
+        new()
+        {
+            PositionId = positionId.Value,
+            AssessmentId = assessmentId,
+            PreviousAssessmentId = previousAssessmentId,
+            SchemaVersion = 1,
+            ResultJson = "{}",
+            MonitoringOccurredAt = occurredAt,
+            MonitoringChangesJson = JsonSerializer.Serialize(
+                new PositionMonitoringChangesDocument(
+                    PositionMonitoringChangesDocument.CurrentSchemaVersion,
+                    [new("openInterest", new("neutral", 0m, occurredAt.AddMinutes(-1)), new("rising", 2m, occurredAt))]),
+                PositionAssessmentJson.Options),
         };
 
     private static RecommendationEntity CreateRecommendation(

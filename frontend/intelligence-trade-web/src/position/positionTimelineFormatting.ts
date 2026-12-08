@@ -4,10 +4,23 @@ import {
   formatNumber,
   formatSignedAssetAmount,
 } from '../portfolio/portfolioFormatting';
-import { ACTION_LABELS, DATA_QUALITY_LABELS, RISK_DECISION_LABELS, formatPrice } from './positionFormatting';
+import {
+  ACTION_LABELS,
+  ADD_DECISION_LABELS,
+  DATA_QUALITY_LABELS,
+  LIQUIDATION_STATE_LABELS,
+  MARKET_TREND_LABELS,
+  PRIORITY_LABELS,
+  RISK_DECISION_LABELS,
+  formatFundingRate,
+  formatPrice,
+  formatSignedPercent,
+} from './positionFormatting';
 import type {
   PositionChangeCause,
   PositionChangeKind,
+  PositionMonitoringChangeKind,
+  PositionMonitoringValue,
   PositionTimelineItem,
   PositionTimelineItemType,
   PositionTimelinePositionChange,
@@ -18,6 +31,7 @@ export const TIMELINE_TYPE_LABELS: Record<PositionTimelineItemType, string> = {
   positionChange: 'Изменение позиции',
   evaluation: 'Оценка позиции',
   recommendation: 'Рекомендация',
+  monitoring: 'Событие сопровождения',
 };
 
 /** Подписи фильтра истории во множественном числе. */
@@ -25,7 +39,45 @@ export const TIMELINE_FILTER_LABELS: Record<PositionTimelineItemType, string> = 
   positionChange: 'Изменения позиции',
   evaluation: 'Оценки',
   recommendation: 'Рекомендации',
+  monitoring: 'События сопровождения',
 };
+
+export const MONITORING_FIELD_LABELS: Record<PositionMonitoringChangeKind, string> = {
+  recommendedAction: 'Рекомендованное действие',
+  addDecision: 'Решение о наращивании',
+  recommendationPriority: 'Приоритет рекомендации',
+  trend: 'Тренд H4',
+  support: 'Поддержка',
+  resistance: 'Сопротивление',
+  portfolioRisk: 'Портфельный риск',
+  liquidation: 'Ликвидация',
+  openInterest: 'Открытый интерес (OI)',
+  funding: 'Ставка финансирования',
+};
+
+const LEVEL_PROXIMITY_LABELS = { outside: 'Вне зоны близости', near: 'В зоне близости' };
+const MONITORING_VALUE_LABELS: Record<PositionMonitoringChangeKind, Readonly<Record<string, string>>> = {
+  recommendedAction: ACTION_LABELS,
+  addDecision: ADD_DECISION_LABELS,
+  recommendationPriority: PRIORITY_LABELS,
+  trend: MARKET_TREND_LABELS,
+  support: LEVEL_PROXIMITY_LABELS,
+  resistance: LEVEL_PROXIMITY_LABELS,
+  portfolioRisk: RISK_DECISION_LABELS,
+  liquidation: LIQUIDATION_STATE_LABELS,
+  openInterest: { neutral: 'Нейтральное изменение', rising: 'Рост', falling: 'Снижение' },
+  funding: { neutral: 'Нейтральная зона', positiveExtreme: 'Высокая положительная ставка', negativeExtreme: 'Высокая отрицательная ставка' },
+};
+
+export function formatMonitoringValue(kind: PositionMonitoringChangeKind, observation: PositionMonitoringValue): string {
+  const state = MONITORING_VALUE_LABELS[kind][observation.state] ?? observation.state;
+  if (observation.value == null) return state;
+  if (kind === 'funding') {
+    return `${state} · ${formatFundingRate(observation.value)} за ${observation.periodMinutes} мин`;
+  }
+
+  return `${state} · ${formatSignedPercent(observation.value)} за 1 ч`;
+}
 
 const DAY_FORMAT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 const TIME_FORMAT = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -131,6 +183,8 @@ export function timelineItemKey(item: PositionTimelineItem): string {
       return `evaluation:${item.evaluation.id}`;
     case 'recommendation':
       return `recommendation:${item.recommendation.id}`;
+    case 'monitoring':
+      return `monitoring:${item.monitoring.assessmentId}`;
   }
 }
 
@@ -145,6 +199,8 @@ export function timelineItemSummary(item: PositionTimelineItem, presentation?: '
       }.`;
     case 'recommendation':
       return ACTION_LABELS[item.recommendation.action];
+    case 'monitoring':
+      return FIELD_NAMES.format(item.monitoring.changes.map((change) => MONITORING_FIELD_LABELS[change.kind]));
   }
 }
 

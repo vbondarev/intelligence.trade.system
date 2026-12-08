@@ -62,7 +62,7 @@ public sealed class MarketSnapshotService : IMarketSnapshotService, IPublicMarke
 
         var sentiment = SentimentSnapshotAssembler.Assemble(derivatives, orderBook, tradeFlow, h1, h4, capturedAtUtc);
 
-        return MarketSnapshotAssembler.Assemble(
+        var snapshot = MarketSnapshotAssembler.Assemble(
             exchangeId.ToString(),
             normalizedSymbol,
             category,
@@ -75,6 +75,18 @@ public sealed class MarketSnapshotService : IMarketSnapshotService, IPublicMarke
             h4,
             d1,
             sentiment);
+
+        return snapshot with
+        {
+            MarketMonitoringEvidence = PositionMonitoringEvidenceAssembler.Assemble(
+                exchangeId,
+                category,
+                normalizedSymbol,
+                snapshot.CapturedAtUtc,
+                collectedData.Ticker!,
+                collectedData.OpenInterestEntries,
+                collectedData.FundingRateEntries),
+        };
     }
 
     private static void EnsureExchangeIsSupported(ExchangeId exchangeId)

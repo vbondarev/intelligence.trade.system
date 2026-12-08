@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Intelligence.TradeSystem.Api.Contracts.V1.Positions;
 
 public sealed record PositionTimelineItemResponse(
@@ -5,7 +7,27 @@ public sealed record PositionTimelineItemResponse(
     DateTimeOffset OccurredAt,
     PositionTimelinePositionChangeResponse? PositionChange,
     PositionTimelineEvaluationResponse? Evaluation,
-    PositionTimelineRecommendationResponse? Recommendation);
+    PositionTimelineRecommendationResponse? Recommendation)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PositionTimelineMonitoringResponse? Monitoring { get; init; }
+}
+
+public sealed record PositionTimelineMonitoringResponse(
+    Guid AssessmentId,
+    Guid PreviousAssessmentId,
+    IReadOnlyList<PositionTimelineMonitoringChangeResponse> Changes);
+
+public sealed record PositionTimelineMonitoringChangeResponse(
+    string Kind,
+    PositionTimelineMonitoringValueResponse Before,
+    PositionTimelineMonitoringValueResponse After);
+
+public sealed record PositionTimelineMonitoringValueResponse(
+    string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? Value,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ObservedAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PeriodMinutes);
 
 public sealed record PositionTimelinePositionChangeResponse(
     int Sequence,
@@ -56,6 +78,7 @@ public enum PositionTimelineItemTypeV1
     PositionChange,
     Evaluation,
     Recommendation,
+    Monitoring,
 }
 
 public enum PositionChangeKindV1

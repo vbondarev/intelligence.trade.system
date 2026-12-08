@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Application.Portfolio.Timeline;
 using Intelligence.TradeSystem.Domain;
 using Intelligence.TradeSystem.Domain.Assessments;
@@ -44,8 +46,14 @@ public sealed class PositionTimelineReadRepository(TradeSystemDbContext dbContex
         var recommendations = query.Includes(PositionTimelineItemKind.Recommendation)
             ? await ReadRecommendationsAsync(userId, query, limit, cancellationToken).ConfigureAwait(false)
             : [];
+        var monitoring = query.Includes(PositionTimelineItemKind.Monitoring)
+            ? await ReadMonitoringAsync(userId, query, limit, cancellationToken).ConfigureAwait(false)
+            : [];
 
-        return new PositionTimelineCandidates(positionChanges, evaluations, recommendations);
+        return new PositionTimelineCandidates(positionChanges, evaluations, recommendations)
+        {
+            Monitoring = monitoring,
+        };
     }
 
     private async Task<IReadOnlyList<PositionTimelineItem>> ReadPositionChangesAsync(
@@ -186,6 +194,42 @@ public sealed class PositionTimelineReadRepository(TradeSystemDbContext dbContex
             .ToArray();
     }
 
+    private async Task<IReadOnlyList<PositionTimelineItem>> ReadMonitoringAsync(
+        UserId userId,
+        PositionTimelineQuery query,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var rows = await ApplyMonitoringCursor(
+                dbContext.Set<PositionAssessmentComparisonEntity>()
+                    .AsNoTracking()
+                    // Скалярная проверка владельца сохраняет упорядоченный обход индекса сравнений.
+                    .Where(comparison =>
+                        comparison.PositionId == query.PositionId.Value &&
+                        comparison.MonitoringOccurredAt != null &&
+                        (from assessment in dbContext.PositionAssessments
+                         join position in dbContext.Positions on assessment.PositionId equals position.Id
+                         join account in dbContext.ExchangeAccounts on position.ExchangeAccountId equals account.Id
+                         where assessment.Id == comparison.AssessmentId &&
+                               assessment.PositionId == comparison.PositionId &&
+                               assessment.ExchangeAccountId == position.ExchangeAccountId &&
+                               account.UserId == userId.Value
+                         select (Guid?)account.Id).FirstOrDefault() != null),
+                query.Cursor)
+            .OrderByDescending(comparison => comparison.MonitoringOccurredAt)
+            .ThenByDescending(comparison => comparison.AssessmentId)
+            .Select(comparison => new MonitoringRow(
+                comparison.AssessmentId,
+                comparison.PreviousAssessmentId!.Value,
+                comparison.MonitoringOccurredAt!.Value,
+                comparison.MonitoringChangesJson!))
+            .Take(limit)
+            .ToArrayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return rows.Select(ToTimelineItem).ToArray();
+    }
+
     private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<ReasonCode>>> ReadEvaluationReasonsAsync(
         Guid[] assessmentIds,
         CancellationToken cancellationToken)
@@ -282,6 +326,23 @@ public sealed class PositionTimelineReadRepository(TradeSystemDbContext dbContex
                recommendation.Id.CompareTo(cursorId) < 0))));
     }
 
+    private static IQueryable<PositionAssessmentComparisonEntity> ApplyMonitoringCursor(
+        IQueryable<PositionAssessmentComparisonEntity> source,
+        PositionTimelineCursor? cursor)
+    {
+        if (cursor is not { } value)
+            return source;
+
+        var cursorRank = GetTypeRank(value.Kind);
+        var cursorId = value.SourceId ?? Guid.Empty;
+        return source.Where(comparison =>
+            comparison.MonitoringOccurredAt < value.OccurredAt ||
+            (comparison.MonitoringOccurredAt == value.OccurredAt &&
+             (MonitoringRank < cursorRank ||
+              (MonitoringRank == cursorRank &&
+               comparison.AssessmentId.CompareTo(cursorId) < 0))));
+    }
+
     private static PositionTimelineItem ToTimelineItem(PositionChangeRow row)
     {
         var before = row.BeforeSize is { } beforeSize
@@ -372,14 +433,33 @@ public sealed class PositionTimelineReadRepository(TradeSystemDbContext dbContex
             throw new ArgumentException("UserId must be initialized.", nameof(userId));
     }
 
+    private static PositionTimelineItem ToTimelineItem(MonitoringRow row)
+    {
+        var document = JsonSerializer.Deserialize<PositionMonitoringChangesDocument>(
+            row.ChangesJson,
+            PositionAssessmentJson.Options);
+        if (document is not
+            { SchemaVersion: PositionMonitoringChangesDocument.CurrentSchemaVersion, Changes.Count: > 0 })
+            throw new InvalidOperationException($"Invalid position monitoring changes for assessment {row.AssessmentId}.");
+
+        return PositionTimelineItem.ForMonitoring(
+            PersistenceDateTime.ToUtc(row.OccurredAt),
+            new(
+                PositionAssessmentId.FromGuid(row.AssessmentId),
+                PositionAssessmentId.FromGuid(row.PreviousAssessmentId),
+                document.Changes));
+    }
+
     private static int GetTypeRank(PositionTimelineItemKind kind) => kind switch
     {
+        PositionTimelineItemKind.Monitoring => MonitoringRank,
         PositionTimelineItemKind.Recommendation => RecommendationRank,
         PositionTimelineItemKind.Evaluation => EvaluationRank,
         PositionTimelineItemKind.PositionChange => PositionChangeRank,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Timeline item kind must be defined."),
     };
 
+    private const int MonitoringRank = 40;
     private const int RecommendationRank = 30;
     private const int EvaluationRank = 20;
     private const int PositionChangeRank = 10;
@@ -433,6 +513,12 @@ public sealed class PositionTimelineReadRepository(TradeSystemDbContext dbContex
         AddDecision AddDecision,
         string? PolicyHash,
         string? DecisionContextJson);
+
+    private sealed record MonitoringRow(
+        Guid AssessmentId,
+        Guid PreviousAssessmentId,
+        DateTimeOffset OccurredAt,
+        string ChangesJson);
 
     private sealed record ReasonRow(Guid SourceId, ReasonCode ReasonCode);
 }

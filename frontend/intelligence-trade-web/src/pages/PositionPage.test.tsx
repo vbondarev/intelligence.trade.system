@@ -56,7 +56,7 @@ const positionUrl = (id = POSITION_ID) => `/bff/me/positions/${id}`;
 const marketUrl = (id = POSITION_ID) => `${positionUrl(id)}/market`;
 const candlesUrl = (interval = '1h', id = POSITION_ID) => `${positionUrl(id)}/candles?interval=${interval}&limit=200`;
 const evaluationUrl = (id = POSITION_ID) => `${positionUrl(id)}/evaluation`;
-const timelineUrl = (id = POSITION_ID) => `${positionUrl(id)}/timeline?pageSize=25`;
+const timelineUrl = (id = POSITION_ID) => `${positionUrl(id)}/timeline?pageSize=25&type=positionChange&type=evaluation&type=recommendation&type=monitoring`;
 const pagePath = (id = POSITION_ID) => `/app/positions/${id}`;
 
 function problem(status: number, code: string, extensions: Record<string, unknown> = {}): Response {

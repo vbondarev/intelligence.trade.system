@@ -150,6 +150,36 @@ public sealed class PositionTimelineServiceTests
     }
 
     [Fact]
+    public async Task Service_orders_monitoring_before_legacy_sources_and_uses_assessment_identity_as_cursor()
+    {
+        var first = PositionAssessmentId.FromGuid(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var second = PositionAssessmentId.FromGuid(Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"));
+        var userId = UserId.New();
+        var query = CreateQuery(2, Enum.GetValues<PositionTimelineItemKind>());
+        var previous = PositionAssessmentId.New();
+        var candidates = new PositionTimelineCandidates(
+            [CreateChange(T0, 1)],
+            [CreateEvaluation(T0, second)],
+            [CreateRecommendation(T0, RecommendationId.New())])
+        {
+            Monitoring =
+            [
+                PositionTimelineItem.ForMonitoring(T0, new(first, previous, [])),
+                PositionTimelineItem.ForMonitoring(T0, new(second, previous, [])),
+            ],
+        };
+        var store = new Mock<IPositionTimelineReadStore>(MockBehavior.Strict);
+        store.Setup(store => store.ReadCandidatesAsync(userId, query, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(candidates);
+
+        var page = await new PositionTimelineService(store.Object).GetAsync(userId, query);
+
+        page!.Items.Select(item => item.Monitoring!.AssessmentId).Should().Equal(second, first);
+        page.HasMore.Should().BeTrue();
+        page.NextCursor.Should().Be(new PositionTimelineCursor(T0, PositionTimelineItemKind.Monitoring, first.Value, null));
+    }
+
+    [Fact]
     public async Task Service_preserves_closed_position_change_items()
     {
         var userId = UserId.New();

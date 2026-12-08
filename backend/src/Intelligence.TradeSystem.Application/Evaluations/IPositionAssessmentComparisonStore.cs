@@ -1,18 +1,23 @@
 using Intelligence.TradeSystem.Domain.Assessments;
 using Intelligence.TradeSystem.Domain.Identity;
+using Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 
 namespace Intelligence.TradeSystem.Application.Evaluations;
 
 public sealed record StoredPositionAssessmentComparison(
     PositionAssessmentId? PreviousAssessmentId,
-    PositionAssessmentComparison Comparison);
+    PositionAssessmentComparison Comparison,
+    PositionMonitoringMarketEvidence? MonitoringEvidence = null,
+    DateTimeOffset? MonitoringOccurredAt = null,
+    PositionMonitoringChangesDocument? MonitoringChanges = null);
 
 public sealed record PositionAssessmentComparisonBaseline(
     PositionAssessment Assessment,
     DateTimeOffset LatestCreatedAt,
     AssessmentComparisonRules? Rules,
     PublishedRecommendationState? Recommendation,
-    AssessmentMarketEvidence? MarketEvidence = null);
+    AssessmentMarketEvidence? MarketEvidence = null,
+    PositionMonitoringMarketEvidence? MonitoringEvidence = null);
 
 public interface IPositionAssessmentComparisonStore
 {

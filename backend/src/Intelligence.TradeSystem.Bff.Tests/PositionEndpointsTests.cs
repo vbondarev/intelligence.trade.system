@@ -20,6 +20,9 @@ public sealed class PositionEndpointsTests
     private const string TimelineJson =
         """{"items":[{"type":"evaluation","occurredAt":"2026-10-12T10:00:00Z","positionChange":null,"evaluation":{"id":"e1"},"recommendation":null}],"nextCursor":"opaque+cursor/==","hasMore":true}""";
 
+    private const string MonitoringTimelineJson =
+        """{"items":[{"type":"monitoring","occurredAt":"2026-10-12T10:00:00Z","monitoring":{"assessmentId":"a2","previousAssessmentId":"a1","changes":[{"kind":"trend","before":{"state":"sideways"},"after":{"state":"bullish"}}]}}],"nextCursor":null,"hasMore":false}""";
+
     private const string PageJson =
         """{"items":[{"id":"8b0f0d4c-7d33-4f4f-9b55-2d36c8f1c001","symbol":"BTCUSDT","settlementAsset":"USDT"}],"nextCursor":"opaque+cursor/=="}""";
 
@@ -304,6 +307,27 @@ public sealed class PositionEndpointsTests
             new KeyValuePair<string, string>("type", "positionChange"),
             new KeyValuePair<string, string>("type", "evaluation"),
             new KeyValuePair<string, string>("cursor", "opaque+cursor/==&userId=other%2F"));
+    }
+
+    [Fact]
+    public async Task Timeline_forwards_monitoring_through_the_existing_repeated_type_filter()
+    {
+        using var factory = new BffApplicationFactory();
+        factory.Api.Responder = (_, _) => Task.FromResult(
+            RecordingHttpHandler.Json(HttpStatusCode.OK, MonitoringTimelineJson));
+        using var browser = factory.CreateBrowser();
+        await browser.SignInAsync();
+
+        using var response = await browser.Client.GetAsync(
+            PositionPath + "/timeline?type=monitoring&type=evaluation&monitoring=true");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Be(MonitoringTimelineJson);
+        var request = factory.Api.Requests.Should().ContainSingle().Subject;
+        request.RequestUri.AbsolutePath.Should().Be("/api/v1/positions/" + PositionId + "/timeline");
+        ParseQuery(request.RequestUri).Should().Equal(
+            new KeyValuePair<string, string>("type", "monitoring"),
+            new KeyValuePair<string, string>("type", "evaluation"));
     }
 
     [Fact]

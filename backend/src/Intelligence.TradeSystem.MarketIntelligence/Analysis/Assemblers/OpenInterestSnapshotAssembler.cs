@@ -13,19 +13,13 @@ namespace Intelligence.TradeSystem.MarketIntelligence.Analysis.Assemblers;
 ///   <item>Сортировка по времени; определение текущей точки (последней)</item>
 ///   <item>Поиск ближайших точек на горизонтах −1ч и −4ч для расчёта изменений</item>
 ///   <item>Вычисление пика и минимума в окне</item>
-///   <item>Определение флагов аккумуляции / дистрибуции по порогу <see cref="TrendThresholdPct"/></item>
+///   <item>Определение флагов аккумуляции / дистрибуции по часовому порогу изменения открытого интереса</item>
 ///   <item>Сборка снимка</item>
 /// </list>
 /// </para>
 /// </summary>
 public static class OpenInterestSnapshotAssembler
 {
-    /// <summary>
-    /// Минимальное изменение OI за 1 час (в процентах), при превышении которого
-    /// позиционирование считается аккумуляцией или дистрибуцией.
-    /// </summary>
-    private const decimal TrendThresholdPct = 1m;
-
     /// <summary>
     /// Вычисляет и возвращает <see cref="OpenInterestSnapshot"/> для переданного ряда точек.
     /// </summary>
@@ -61,8 +55,8 @@ public static class OpenInterestSnapshotAssembler
         var trough = sorted.Min(e => e.OpenInterest);
 
         // 5. Флаги тренда
-        var isAccumulating = change1hPct > TrendThresholdPct;
-        var isDistributing = change1hPct < -TrendThresholdPct;
+        var isAccumulating = change1hPct > AnalysisThresholds.OpenInterestTrendThresholdPct;
+        var isDistributing = change1hPct < -AnalysisThresholds.OpenInterestTrendThresholdPct;
 
         // 6. Сборка
         return new OpenInterestSnapshot

@@ -394,6 +394,65 @@ public sealed class BybitPublicMarketProviderTests
     }
 
     [Fact]
+    public async Task Derivatives_history_uses_dedicated_client_and_confirms_only_matching_explicit_zeros()
+    {
+        var publicData = CreateExchangeData();
+        var historyData = CreateExchangeData();
+        var provider = CreateProvider(publicData.Object, historyData.Object);
+        var first = DateTimeOffset.FromUnixTimeMilliseconds(1760000000000).UtcDateTime;
+        var second = DateTimeOffset.FromUnixTimeMilliseconds(1760000300000).UtcDateTime;
+
+        historyData
+            .Setup(data => data.GetOpenInterestAsync(BybitCategory.Linear, "BTCUSDT", BybitOpenInterestInterval.OneHour,
+                null, null, 3, null, CancellationToken.None))
+            .ReturnsAsync(new HttpResult<BybitResponse<BybitOpenInterest>>("Bybit", new BybitResponse<BybitOpenInterest>
+            {
+                List = [new BybitOpenInterest { Timestamp = first }, new BybitOpenInterest { Timestamp = second }],
+            }, null!)
+            {
+                OriginalData = """
+                    {"result":{"list":[{"timestamp":"1760000000000","openInterest":"0"},
+                    {"timestamp":"1760000300001","openInterest":"0"}]}}
+                    """,
+            });
+        historyData
+            .Setup(data => data.GetFundingRateHistoryAsync(BybitCategory.Linear, "BTCUSDT", null, null, 3, CancellationToken.None))
+            .ReturnsAsync(new HttpResult<BybitResponse<BybitFundingHistory>>("Bybit", new BybitResponse<BybitFundingHistory>
+            {
+                List = [new BybitFundingHistory { Timestamp = first }, new BybitFundingHistory { Timestamp = second }],
+            }, null!)
+            {
+                OriginalData = """
+                    {"result":{"list":[{"fundingRateTimestamp":1760000000000,"fundingRate":0},
+                    {"fundingRateTimestamp":1760000300000}]}}
+                    """,
+            });
+
+        var openInterest = await provider.GetOpenInterestHistoryAsync(
+            "BTCUSDT", MarketCategory.Linear, DomainOpenInterestInterval.OneHour, limit: 3);
+        var funding = await provider.GetFundingRateHistoryAsync("BTCUSDT", MarketCategory.Linear, limit: 3);
+
+        openInterest.Select(entry => entry.IsZeroConfirmed).Should().Equal(true, false);
+        funding.Select(entry => entry.IsZeroConfirmed).Should().Equal(true, false);
+        publicData.VerifyNoOtherCalls();
+        historyData.Verify(data => data.GetOpenInterestAsync(BybitCategory.Linear, "BTCUSDT", BybitOpenInterestInterval.OneHour,
+            null, null, 3, null, CancellationToken.None), Times.Once);
+        historyData.Verify(data => data.GetFundingRateHistoryAsync(
+            BybitCategory.Linear, "BTCUSDT", null, null, 3, CancellationToken.None), Times.Once);
+        historyData.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("{\"result\":{\"list\":[{\"timestamp\":10,\"openInterest\":null}]}}")]
+    [InlineData("{\"result\":{\"list\":[{\"timestamp\":10,\"openInterest\":\"-1e-100\"}]}}")]
+    [InlineData("{\"result\":{\"list\":[{\"timestamp\":10,\"openInterest\":\"error\"}]}}")]
+    [InlineData("{\"result\":{\"list\":[{\"timestamp\":10,\"openInterest\":\"0\"},{\"timestamp\":10,\"openInterest\":\"5\"}]}}")]
+    [InlineData("{\"result\":{\"list\":[{\"timestamp\":10,\"openInterest\":0},{\"timestamp\":10}]}}")]
+    [InlineData("not JSON")]
+    public void Derivatives_history_does_not_confirm_malformed_or_conflicting_zeros(string raw) =>
+        BybitDerivativesHistoryJson.ReadConfirmedZeroTimestamps(raw, "timestamp", "openInterest").Should().BeEmpty();
+
+    [Fact]
     public async Task GetLongShortRatioHistoryAsync_maps_successful_entries()
     {
         var exchangeData = CreateExchangeData();
@@ -465,13 +524,22 @@ public sealed class BybitPublicMarketProviderTests
 
     private static Mock<IBybitRestClientApiExchangeData> CreateExchangeData() => new();
 
-    private static BybitPublicMarketProvider CreateProvider(IBybitRestClientApiExchangeData exchangeData)
+    private static BybitPublicMarketProvider CreateProvider(
+        IBybitRestClientApiExchangeData exchangeData,
+        IBybitRestClientApiExchangeData? historyData = null)
+    {
+        var client = CreateClient(exchangeData);
+        return new BybitPublicMarketProvider(
+            client, historyData is null ? client : CreateClient(historyData), NullLogger<BybitPublicMarketProvider>.Instance);
+    }
+
+    private static IBybitRestClient CreateClient(IBybitRestClientApiExchangeData exchangeData)
     {
         var v5Api = new Mock<IBybitRestClientApi>();
         v5Api.SetupGet(api => api.ExchangeData).Returns(exchangeData);
         var client = new Mock<IBybitRestClient>();
         client.SetupGet(api => api.V5Api).Returns(v5Api.Object);
-        return new BybitPublicMarketProvider(client.Object, NullLogger<BybitPublicMarketProvider>.Instance);
+        return client.Object;
     }
 
     private static HttpResult<T> Success<T>(T data) => new("Bybit", data, null!);

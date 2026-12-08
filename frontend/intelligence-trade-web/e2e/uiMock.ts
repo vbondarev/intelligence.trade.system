@@ -1,8 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { PositionAction } from '../src/position/positionTypes';
 import {
-  TIMELINE_EVALUATION,
-  TIMELINE_RECOMMENDATION,
   candleFixture,
   candlesFixture,
   continuationTimelinePage,
@@ -153,13 +151,14 @@ export async function mockPositionPage(page: Page, action: PositionAction = 'hol
     const url = new URL(route.request().url());
     timelineRequests.push(url);
     const types = url.searchParams.getAll('type');
-    if (types.length > 0) {
-      const items = [TIMELINE_RECOMMENDATION, TIMELINE_EVALUATION].filter((item) => types.includes(item.type));
-      return route.fulfill({ json: timelinePageFixture(items) });
-    }
-
     const cursor = url.searchParams.get('cursor');
-    return route.fulfill({ json: cursor === null ? firstTimelinePage() : continuationTimelinePage() });
+    const fixture = cursor === null ? firstTimelinePage() : continuationTimelinePage();
+    if (types.length === 0) return route.fulfill({ json: fixture });
+
+    const items = fixture.items.filter((item) => types.includes(item.type));
+    // Во второй странице fixture находятся только изменения позиции.
+    const nextCursor = types.includes('positionChange') ? fixture.nextCursor : null;
+    return route.fulfill({ json: timelinePageFixture(items, nextCursor) });
   });
 
   return timelineRequests;

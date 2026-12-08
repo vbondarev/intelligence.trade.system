@@ -9,6 +9,7 @@ public static class ApplicationEventTypes
     public const string ExchangeAccountUpdated = "exchange-account.updated";
     public const string PortfolioUpdated = "portfolio.updated";
     public const string PositionEvaluationUpdated = "position-evaluation.updated";
+    public const string PositionMonitoringRecorded = "position-monitoring.recorded";
 }
 
 public static class ApplicationEventSchemaVersions

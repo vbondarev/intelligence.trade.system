@@ -158,6 +158,103 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
     }
 
     [Fact]
+    public async Task Monitoring_changes_and_outbox_follow_the_evaluation_commit_and_replay()
+    {
+        var userId = UserId.New();
+        var account = CreateAccount(userId);
+        var position = CreatePosition(account.Id);
+        await using (var setup = fixture.CreateContext())
+        {
+            await new ExchangeAccountRepository(setup).SaveAsync(userId, account, expectedVersion: null);
+            await new PositionRepository(setup).SaveAsync(userId, position, expectedVersion: null);
+            var portfolio = PortfolioState.Create(account.Id, [position],
+                new PortfolioCapitalState(1_000m, 800m, T0.AddMinutes(1), 1_000m),
+                T0.AddMinutes(1), TimeSpan.FromMinutes(10));
+            await new PortfolioStateRepository(setup).SaveAsync(userId, portfolio);
+        }
+
+        var initialTime = T0.AddMinutes(3);
+        var nextTime = T0.AddMinutes(4);
+        var settlement = nextTime.AddMinutes(-1);
+        var priorSettlement = settlement.AddHours(-8);
+        var neutral = InterestEvidence(initialTime.AddMinutes(-1), 0m, "neutral") with
+        {
+            Funding = new(priorSettlement, 0.0005m, 480, "neutral",
+                [new(priorSettlement.AddHours(-16), 0.0005m), new(priorSettlement.AddHours(-8), 0.0005m),
+                 new(priorSettlement, 0.0005m)]),
+        };
+        var falling = InterestEvidence(settlement, -100m, "falling") with
+        {
+            Funding = new(settlement, 0.0011m, 480, "positiveExtreme",
+                [new(priorSettlement.AddHours(-8), 0.0005m), new(priorSettlement, 0.0005m), new(settlement, 0.0011m)]),
+        };
+        var initial = await RunEvaluationAsync(userId, position.Id, initialTime,
+            context => new PositionEvaluationTransaction(context), monitoringEvidence: neutral);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunEvaluationAsync(userId, position.Id, nextTime,
+            context => new RollbackAfterMonitoringEvaluation(new PositionEvaluationTransaction(context)),
+            monitoringEvidence: falling));
+
+        await using (var afterRollback = fixture.CreateContext())
+        {
+            Assert.Equal(1, await afterRollback.PositionAssessments.CountAsync(x => x.PositionId == position.Id.Value));
+            var messages = await afterRollback.OutboxMessages
+                .Where(x => x.EventType == ApplicationEventTypes.PositionMonitoringRecorded).ToArrayAsync();
+            Assert.DoesNotContain(messages, message => BelongsToUser(message, userId));
+        }
+
+        var result = await RunEvaluationAsync(userId, position.Id, nextTime,
+            context => new PositionEvaluationTransaction(context), monitoringEvidence: falling);
+        Assert.Equal(PositionEvaluationOutcome.Succeeded, result.Outcome);
+        var assessment = result.Snapshot!.Assessment;
+        await using var replayContext = fixture.CreateContext();
+        var replayService = CreateEvaluationService(replayContext, nextTime,
+            context => new PositionEvaluationTransaction(context),
+            assessmentService: new RepeatedMonitoringAssessment(assessment), monitoringEvidence: falling);
+        var replay = await replayService.EvaluateAsync(userId, position.Id);
+        Assert.Equal(assessment.Id, replay.Snapshot!.Assessment.Id);
+        await using var verification = fixture.CreateContext();
+        var store = new PositionAssessmentComparisonStore(verification, new PositionAssessmentRepository(verification));
+        var comparison = Assert.IsType<StoredPositionAssessmentComparison>(
+            await store.GetAsync(userId, position.Id, assessment.Id));
+        Assert.Equal(initial.Snapshot!.Assessment.Id, comparison.PreviousAssessmentId);
+        Assert.Equal(assessment.CreatedAt, comparison.MonitoringOccurredAt);
+        Assert.Null(await store.GetAsync(UserId.New(), position.Id, assessment.Id));
+        var change = Assert.Single(comparison.MonitoringChanges!.Changes, x => x.Kind == "openInterest");
+        Assert.Equal(("neutral", 0m), (change.Before.State, change.Before.Value!.Value));
+        Assert.Equal(("falling", -100m), (change.After.State, change.After.Value!.Value));
+        var fundingChange = Assert.Single(comparison.MonitoringChanges.Changes, x => x.Kind == "funding");
+        Assert.Equal(new("funding", new("neutral", 0.0005m, priorSettlement, 480),
+            new("positiveExtreme", 0.0011m, settlement, 480)), fundingChange);
+        var monitoringMessages = await verification.OutboxMessages
+            .Where(x => x.EventType == ApplicationEventTypes.PositionMonitoringRecorded).ToArrayAsync();
+        var message = Assert.Single(monitoringMessages, x => BelongsToUser(x, userId));
+        var published = Assert.IsType<PositionMonitoringRecordedEventV1>(
+            ApplicationEventSerializer.Deserialize(message.EventType, message.SchemaVersion, message.Payload));
+        Assert.Equal(assessment.Id.Value, published.AssessmentId);
+        Assert.Equal(comparison.MonitoringChanges.Changes.AsEnumerable(), published.Changes);
+    }
+
+    private static PositionMonitoringMarketEvidence InterestEvidence(
+        DateTimeOffset observedAt, decimal value, string state) => new(ExchangeId.Bybit, MarketCategory.Linear,
+            "BTCUSDT", 1, new(observedAt, value, observedAt.AddHours(-1), 100m, 100m + value, state), null);
+
+    private sealed class RepeatedMonitoringAssessment(PositionAssessment assessment) : IPositionAssessmentService
+    {
+        public PositionAssessment Assess(PositionAssessmentInput input) => assessment;
+    }
+
+    private sealed class RollbackAfterMonitoringEvaluation(IPositionEvaluationTransaction inner) : IPositionEvaluationTransaction
+    {
+        public Task ExecuteAsync(UserId userId, PositionId positionId, Func<CancellationToken, Task> operation,
+            CancellationToken cancellationToken = default) => inner.ExecuteAsync(userId, positionId, async token =>
+        {
+            await operation(token);
+            throw new InvalidOperationException("Тестовый откат после добавления события сопровождения.");
+        }, cancellationToken);
+    }
+
+    [Fact]
     public async Task Concurrent_evaluations_with_inverted_logical_time_return_concurrency_conflict_without_partial_state()
     {
         var userId = UserId.New();
@@ -750,11 +847,13 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
         PositionId positionId,
         DateTimeOffset asOf,
         Func<TradeSystemDbContext, IPositionEvaluationTransaction> transactionFactory,
-        Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null)
+        Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null,
+        PositionMonitoringMarketEvidence? monitoringEvidence = null)
     {
         await using var context = fixture.CreateContext();
         await Task.Yield();
-        var service = CreateEvaluationService(context, asOf, transactionFactory, portfolioRepositoryFactory);
+        var service = CreateEvaluationService(context, asOf, transactionFactory, portfolioRepositoryFactory,
+            monitoringEvidence: monitoringEvidence);
         return await service.EvaluateAsync(userId, positionId);
     }
 
@@ -763,9 +862,10 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
         DateTimeOffset asOf,
         Func<TradeSystemDbContext, IPositionEvaluationTransaction> transactionFactory,
         Func<TradeSystemDbContext, IPortfolioStateRepository>? portfolioRepositoryFactory = null,
-        IPositionAssessmentService? assessmentService = null)
+        IPositionAssessmentService? assessmentService = null,
+        PositionMonitoringMarketEvidence? monitoringEvidence = null)
     {
-        var market = CreateMarketSnapshot(asOf.AddMinutes(-1));
+        var market = CreateMarketSnapshot(asOf.AddMinutes(-1)) with { MarketMonitoringEvidence = monitoringEvidence };
         var policyProvider = new FixedPolicyProvider();
         var positionAssessmentRepository = new PositionAssessmentRepository(context);
         var recommendationRepository = new RecommendationRepository(context);
@@ -969,6 +1069,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             PositionChangedEventV1 positionChangedEvent => positionChangedEvent.UserId == userId.Value,
             PositionClosedEventV1 positionClosedEvent => positionClosedEvent.UserId == userId.Value,
             PositionEvaluationUpdatedEventV1 evaluationEvent => evaluationEvent.UserId == userId.Value,
+            PositionMonitoringRecordedEventV1 monitoringEvent => monitoringEvent.UserId == userId.Value,
             _ => false,
         };
     }

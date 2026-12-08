@@ -707,7 +707,8 @@ public sealed class PositionEvaluationServiceTests
         var outcome = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
 
         Assert.Equal(AssessmentDataQuality.Uncertain, outcome.Snapshot!.Assessment.Result.DataQuality.Market);
-        var comparison = Assert.Single(harness.Comparisons.Results).Value.Comparison;
+        var stored = Assert.Single(harness.Comparisons.Results).Value;
+        var comparison = stored.Comparison;
         Assert.Equal(unknownTrend ? AssessmentComparisonStatus.NotComparable : AssessmentComparisonStatus.Changed,
             Assert.Single(comparison.Fields, field => field.Field == AssessmentComparisonField.Trend).Status);
         Assert.All(comparison.Fields.Where(field => field.Field is AssessmentComparisonField.Support or
@@ -715,6 +716,14 @@ public sealed class PositionEvaluationServiceTests
             field => Assert.Equal(AssessmentComparisonStatus.Changed, field.Status));
         Assert.True(comparison.MarketEvidence!.Levels);
         Assert.True(comparison.MarketEvidence.Price);
+        var monitoring = Assert.IsType<PositionMonitoringChangesDocument>(stored.MonitoringChanges);
+        var expected = unknownTrend
+            ? new[] { "support", "resistance", "liquidation" }
+            : new[] { "trend", "support", "resistance", "liquidation" };
+        Assert.Equal(expected, monitoring.Changes.Select(change => change.Kind));
+        var publication = Assert.Single(harness.EvaluationOutbox.Events.OfType<PositionMonitoringRecordedEventV1>());
+        Assert.Equal(outcome.Snapshot.Assessment.Id.Value, publication.AssessmentId);
+        Assert.Equal(monitoring.Changes.AsEnumerable(), publication.Changes);
     }
 
     [Fact]
@@ -1012,7 +1021,68 @@ public sealed class PositionEvaluationServiceTests
         Assert.Equal(0, harness.Assessments.SaveCalls);
     }
 
-    private sealed class RecordingScheduleCommit(bool ownsLease) : IPositionEvaluationScheduleCommit
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("scheduled")]
+    [InlineData("early")]
+    public async Task Monitoring_groups_the_same_changes_for_manual_scheduled_and_early_evaluation(string mode)
+    {
+        var harness = CreateHarness();
+        var initialAt = harness.Market.Snapshot.CapturedAtUtc;
+        var initialEvidence = new PositionMonitoringMarketEvidence(ExchangeId.Bybit, MarketCategory.Linear, "BTCUSDT",
+            1, new(initialAt, 0m, initialAt.AddHours(-1), 100m, 100m, "neutral"), null);
+        harness.Market.Snapshot = harness.Market.Snapshot with { MarketMonitoringEvidence = initialEvidence };
+        var initial = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+        var initialAssessment = initial.Snapshot!.Assessment;
+        var saved = Assert.Single(harness.Comparisons.Results).Value;
+        Assert.Null(saved.MonitoringChanges);
+        Assert.IsType<PositionEvaluationUpdatedEventV1>(Assert.Single(harness.EvaluationOutbox.Events));
+        harness.Comparisons.Baseline = new(initialAssessment, initialAssessment.CreatedAt, saved.Comparison.Rules,
+            saved.Comparison.PublishedRecommendation, saved.Comparison.MarketEvidence, saved.MonitoringEvidence);
+
+        var nextAt = initialAt.AddMinutes(1);
+        harness.Clock.Now = harness.Clock.Now.AddMinutes(1);
+        harness.Market.Snapshot = harness.Market.Snapshot with
+        {
+            CapturedAtUtc = nextAt,
+            MarketMonitoringEvidence = initialEvidence with
+            {
+                OpenInterest = new(nextAt, 2m, nextAt.AddHours(-1), 100m, 102m, "rising"),
+            },
+        };
+        harness.EvaluationOutbox.Events.Clear();
+        if (mode == "manual")
+        {
+            var result = await harness.Service.EvaluateAsync(harness.UserId, harness.Position.Id);
+            Assert.Equal(PositionEvaluationOutcome.Succeeded, result.Outcome);
+        }
+        else
+        {
+            var result = await harness.Service.EvaluateScheduledAsync(harness.UserId, harness.Position.Id,
+                mode == "early" ? new MonitoringEarlyCommit() : new RecordingScheduleCommit(true));
+            Assert.Equal(ScheduledPositionEvaluationOutcome.Succeeded, result.Outcome);
+        }
+
+        var published = Assert.IsType<PositionMonitoringRecordedEventV1>(harness.EvaluationOutbox.Events[0]);
+        Assert.IsType<PositionEvaluationUpdatedEventV1>(harness.EvaluationOutbox.Events[1]);
+        Assert.Equal(2, harness.EvaluationOutbox.Events.Count);
+        Assert.Equal(initialAssessment.Id.Value, published.PreviousAssessmentId);
+        var change = Assert.Single(published.Changes, item => item.Kind == "openInterest");
+        Assert.Equal(("neutral", "rising", 2m), (change.Before.State, change.After.State, change.After.Value!.Value));
+    }
+
+    private sealed class MonitoringEarlyCommit : RecordingScheduleCommit, IPositionEvaluationSchedulePreflight
+    {
+        public MonitoringEarlyCommit() : base(true)
+        {
+        }
+
+        public Task<bool> StartAsync(UserId userId, Versioned<Position> position, Versioned<ExchangeAccount> account,
+            VersionedPortfolioState? portfolio, bool portfolioMatchesPosition, CancellationToken cancellationToken) =>
+            Task.FromResult(portfolio is not null && portfolioMatchesPosition);
+    }
+
+    private class RecordingScheduleCommit(bool ownsLease) : IPositionEvaluationScheduleCommit
     {
         public List<string> Calls { get; } = [];
 

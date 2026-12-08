@@ -21,6 +21,21 @@ public sealed class PositionTimelineCursorCodecTests
         encoded.Should().NotContainAny("+", "/", "=");
     }
 
+    [Fact]
+    public void Cursor_preserves_pre_monitoring_v1_wire_bytes()
+    {
+        const string fixture = "AQjfF9fc0SAACgAAACo";
+        var expected = new PositionTimelineCursor(
+            new DateTimeOffset(2026, 9, 21, 12, 0, 0, TimeSpan.Zero),
+            PositionTimelineItemKind.PositionChange,
+            null,
+            42);
+
+        PositionTimelineCursorCodec.TryDecode(fixture, out var decoded).Should().BeTrue();
+        decoded.Should().Be(expected);
+        PositionTimelineCursorCodec.Encode(expected).Should().Be(fixture);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("not-base64")]
@@ -109,6 +124,11 @@ public sealed class PositionTimelineCursorCodecTests
             new DateTimeOffset(2026, 9, 21, 12, 0, 0, TimeSpan.Zero),
             PositionTimelineItemKind.Recommendation,
             RecommendationId.New().Value,
+            null),
+        new(
+            new DateTimeOffset(2026, 9, 21, 12, 0, 0, TimeSpan.Zero),
+            PositionTimelineItemKind.Monitoring,
+            PositionAssessmentId.New().Value,
             null),
     ];
 

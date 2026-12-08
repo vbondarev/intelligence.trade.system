@@ -753,7 +753,7 @@ for (const viewport of viewports) {
     await expect(eventsOfType('Изменение позиции')).toHaveCount(1);
     await expect(eventsOfType('Оценка позиции')).toHaveCount(1);
     await expect(eventsOfType('Рекомендация')).toHaveCount(1);
-    expect(timelineRequests.map((url) => url.search)).toEqual(['?pageSize=25']);
+    expect(timelineRequests.map((url) => url.search)).toEqual(['?pageSize=25&type=positionChange&type=evaluation&type=recommendation&type=monitoring']);
     await expectNoHorizontalScroll(page);
 
     const reduced = eventsOfType('Изменение позиции');
@@ -772,7 +772,7 @@ for (const viewport of viewports) {
     await history.getByRole('checkbox', { name: 'Изменения позиции' }).uncheck();
     await expect(historyEvents).toHaveCount(2);
     await expect(eventsOfType('Изменение позиции')).toHaveCount(0);
-    expect(timelineRequests.at(-1)?.searchParams.getAll('type')).toEqual(['evaluation', 'recommendation']);
+    expect(timelineRequests.at(-1)?.searchParams.getAll('type')).toEqual(['evaluation', 'recommendation', 'monitoring']);
     await history.getByRole('checkbox', { name: 'Изменения позиции' }).check();
     await expect(historyEvents).toHaveCount(3);
 
@@ -780,7 +780,7 @@ for (const viewport of viewports) {
     await history.getByRole('button', { name: 'Обновить' }).click();
     await expect.poll(() => timelineRequests.length).toBe(requestsBeforeRefresh + 1);
     await expect(historyEvents).toHaveCount(3);
-    expect(timelineRequests.at(-1)?.search).toBe('?pageSize=25');
+    expect(timelineRequests.at(-1)?.search).toBe('?pageSize=25&type=positionChange&type=evaluation&type=recommendation&type=monitoring');
     await expectNoHorizontalScroll(page);
 
     await market.click();

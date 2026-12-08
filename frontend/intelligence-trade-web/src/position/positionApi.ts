@@ -40,11 +40,14 @@ import type {
   PositionEvaluation,
   PositionLegendPrices,
   PositionMarket,
+  PositionMonitoringChange,
+  PositionMonitoringChangeKind,
   PositionNotEvaluableReason,
   PositionRecommendation,
   PositionTimelineEvaluation,
   PositionTimelineItem,
   PositionTimelineItemType,
+  PositionTimelineMonitoring,
   PositionTimelinePage,
   PositionTimelinePositionChange,
   PositionTimelinePositionSnapshot,
@@ -75,7 +78,8 @@ export const CANDLES_LIMIT = 200;
 export const TIMELINE_PAGE_SIZE = 25;
 
 /** Поддерживаемые типы событий истории в фиксированном порядке передачи `type`. */
-export const TIMELINE_ITEM_TYPES: readonly PositionTimelineItemType[] = ['positionChange', 'evaluation', 'recommendation'];
+const LEGACY_TIMELINE_ITEM_TYPES = ['positionChange', 'evaluation', 'recommendation'] as const;
+export const TIMELINE_ITEM_TYPES: readonly PositionTimelineItemType[] = [...LEGACY_TIMELINE_ITEM_TYPES, 'monitoring'];
 
 const SIDES: readonly PositionSide[] = ['long', 'short'];
 const TRACKING_STATES: readonly PositionTrackingState[] = ['active', 'unknown', 'stale', 'closed'];
@@ -233,10 +237,7 @@ export function candlesUrl(positionId: string, interval: ChartInterval): string 
   return `${positionUrl(positionId)}/candles?${params.toString()}`;
 }
 
-/**
- * URL страницы истории. Выбор всех типов передаётся отсутствием `type` (default API);
- * пустой набор запрещён, потому что API трактует отсутствие `type` как «все типы».
- */
+/** API по умолчанию возвращает прежние три типа. Новый тип требует явного выбора. */
 export function timelineUrl(positionId: string, query: PositionTimelineQuery): string {
   const selected = TIMELINE_ITEM_TYPES.filter((type) => query.types.includes(type));
   if (selected.length === 0) {
@@ -244,7 +245,7 @@ export function timelineUrl(positionId: string, query: PositionTimelineQuery): s
   }
 
   const params = new URLSearchParams({ pageSize: String(TIMELINE_PAGE_SIZE) });
-  if (selected.length < TIMELINE_ITEM_TYPES.length) {
+  if (selected.includes('monitoring') || selected.length !== LEGACY_TIMELINE_ITEM_TYPES.length) {
     for (const type of selected) {
       params.append('type', type);
     }
@@ -833,12 +834,71 @@ function isTimelineRecommendation(value: unknown): value is PositionTimelineReco
   );
 }
 
+const MONITORING_STATES: Record<PositionMonitoringChangeKind, readonly string[]> = {
+  recommendedAction: ACTIONS,
+  addDecision: ADD_DECISIONS,
+  recommendationPriority: PRIORITIES,
+  trend: ['bullish', 'bearish', 'sideways'],
+  support: ['outside', 'near'],
+  resistance: ['outside', 'near'],
+  portfolioRisk: RISK_DECISIONS,
+  liquidation: ['far', 'near'],
+  openInterest: ['neutral', 'rising', 'falling'],
+  funding: ['neutral', 'positiveExtreme', 'negativeExtreme'],
+};
+
+function isMonitoringChangeKind(value: unknown): value is PositionMonitoringChangeKind {
+  return typeof value === 'string' && Object.hasOwn(MONITORING_STATES, value);
+}
+
+function isMonitoringTimestamp(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+
+function isMonitoringValue(value: unknown, kind: PositionMonitoringChangeKind): boolean {
+  if (!isObject(value) || !isOneOf(value.state, MONITORING_STATES[kind])) return false;
+  if (kind === 'funding' || kind === 'openInterest') {
+    return isNumber(value.value)
+      && isMonitoringTimestamp(value.observedAt)
+      && (kind === 'funding'
+        ? isNumber(value.periodMinutes) && Number.isInteger(value.periodMinutes) && value.periodMinutes > 0
+        : value.periodMinutes == null);
+  }
+  return value.value == null && value.observedAt == null && value.periodMinutes == null;
+}
+
+function isMonitoringChange(value: unknown): value is PositionMonitoringChange {
+  return isObject(value)
+    && isMonitoringChangeKind(value.kind)
+    && isMonitoringValue(value.before, value.kind)
+    && isMonitoringValue(value.after, value.kind);
+}
+
+function isTimelineMonitoring(value: unknown): value is PositionTimelineMonitoring {
+  return isObject(value)
+    && isNonEmptyString(value.assessmentId)
+    && isNonEmptyString(value.previousAssessmentId)
+    && value.assessmentId !== value.previousAssessmentId
+    && Array.isArray(value.changes)
+    && value.changes.length > 0
+    && value.changes.every(isMonitoringChange)
+    && new Set(value.changes.map((change) => change.kind)).size === value.changes.length;
+}
+
 // Неизвестный type или payload, не соответствующий type, делает всю страницу некорректной:
 // частично отображённая история могла бы выдать предположение за факт.
 function isTimelineItem(value: unknown): value is PositionTimelineItem {
   if (!isObject(value) || typeof value.occurredAt !== 'string') {
     return false;
   }
+
+  if (value.type === 'monitoring') {
+    return value.positionChange === null && value.evaluation === null && value.recommendation === null
+      && isMonitoringTimestamp(value.occurredAt) && isTimelineMonitoring(value.monitoring);
+  }
+  if (value.monitoring !== undefined) return false;
 
   switch (value.type) {
     case 'positionChange':

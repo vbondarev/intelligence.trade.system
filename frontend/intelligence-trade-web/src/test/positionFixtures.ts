@@ -419,6 +419,30 @@ export const TIMELINE_EVALUATION = timelineEvaluationItem('2026-10-12T07:30:00Z'
 
 export const TIMELINE_RECOMMENDATION = timelineRecommendationItem('2026-10-12T07:30:00Z');
 
+export const TIMELINE_MONITORING: Extract<PositionTimelineItem, { type: 'monitoring' }> = {
+  type: 'monitoring',
+  occurredAt: '2026-10-12T07:31:00Z',
+  positionChange: null,
+  evaluation: null,
+  recommendation: null,
+  monitoring: {
+    assessmentId: '11f5d450-37a9-4b1f-9aa7-ba918fd302ef',
+    previousAssessmentId: '0a151922-19ba-4bf8-a72e-7d6816d313a9',
+    changes: [
+      {
+        kind: 'openInterest',
+        before: { state: 'neutral', value: 0, observedAt: '2026-10-12T07:25:00Z' },
+        after: { state: 'rising', value: 2, observedAt: '2026-10-12T07:30:00Z' },
+      },
+      {
+        kind: 'funding',
+        before: { state: 'neutral', value: 0, observedAt: '2026-10-12T00:00:00Z', periodMinutes: 240 },
+        after: { state: 'positiveExtreme', value: 0.002, observedAt: '2026-10-12T04:00:00Z', periodMinutes: 240 },
+      },
+    ],
+  },
+};
+
 export function timelinePageFixture(
   items: PositionTimelineItem[],
   nextCursor: string | null = null,
