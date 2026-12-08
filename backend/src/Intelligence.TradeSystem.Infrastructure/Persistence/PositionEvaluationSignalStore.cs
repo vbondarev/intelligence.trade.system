@@ -26,9 +26,11 @@ internal sealed partial class PositionEvaluationSignalStore(
     IRecommendationRepository recommendations,
     IPositionAssessmentRepository assessments,
     PositionEvaluationPolicySettings policies,
-    IOptions<PositionEvaluationScheduleOptions> options)
+    IOptions<PositionEvaluationScheduleOptions> options,
+    TimeProvider? timeProvider = null)
 {
     private readonly PositionEvaluationScheduleOptions settings = options.Value;
+    private readonly TimeProvider attemptClock = timeProvider ?? TimeProvider.System;
 
     private readonly record struct PositionKey(Guid UserId, Guid PositionId);
 
@@ -85,17 +87,19 @@ internal sealed partial class PositionEvaluationSignalStore(
         }, ct);
     }
 
-    internal Task<bool> StartAsync(
+    internal async Task<bool> StartAsync(
         PositionEvaluationLease lease, Versioned<Position> position, Versioned<ExchangeAccount> account,
-        VersionedPortfolioState? portfolio, bool portfolioMatches, CancellationToken ct) =>
-        InTransactionAsync(async (tx, now) =>
+        VersionedPortfolioState? portfolio, bool portfolioMatches, CancellationToken ct)
+    {
+        var timing = await InTransactionAsync<PositionEvaluationAttemptTiming?>(async (tx, now) =>
         {
             var schedule = await LockScheduleAsync(tx, lease.UserId.Value, lease.PositionId.Value, ct);
             now = await clock.GetUtcNowAsync(tx, ct);
+            var timestamp = attemptClock.GetTimestamp();
             if (schedule is null || schedule.Value.Token != lease.Token ||
                 schedule.Value.Until is not { } until || until <= now)
             {
-                return false;
+                return null;
             }
 
             var reserve = schedule.Value.Next <= now;
@@ -120,7 +124,7 @@ internal sealed partial class PositionEvaluationSignalStore(
                 if (reserve)
                     throw new ConcurrencyConflictException("The scheduled preflight read outdated inputs.");
 
-                return false;
+                return null;
             }
 
             var signal = await GetSignalAsync(id, ct);
@@ -155,8 +159,17 @@ internal sealed partial class PositionEvaluationSignalStore(
                 }
             }
 
-            var attempt = reserve || lifecycle || portfolioSignal || deadline ||
-                signal.Liquidation.IsApplicable(liquidation) || signal.AdverseMove.IsApplicable(adverse);
+            var liquidationApplicable = signal.Liquidation.IsApplicable(liquidation);
+            var adverseApplicable = signal.AdverseMove.IsApplicable(adverse);
+            var effectiveDueAt = reserve
+                ? schedule.Value.Next
+                : EarliestDueAt(
+                    lifecycle ? signal.LifecycleRequestedAt : null,
+                    portfolioSignal ? signal.PortfolioRequestedAt : null,
+                    deadline ? current!.NextEvaluationAt : null,
+                    liquidationApplicable ? signal.Liquidation.RequestedAt : null,
+                    adverseApplicable ? signal.AdverseMove.RequestedAt : null);
+            var attempt = effectiveDueAt is not null;
 
             // Срок и поколения фиксируются до рыночного IO. Новые наблюдения имеют собственный ключ.
             if (attempt)
@@ -189,11 +202,29 @@ internal sealed partial class PositionEvaluationSignalStore(
                 signal.PortfolioRequestedAt = null;
             }
 
-            signal.Liquidation.Start(attempt ? liquidation : null);
-            signal.AdverseMove.Start(attempt ? adverse : null);
+            signal.Liquidation.Start(liquidationApplicable);
+            signal.AdverseMove.Start(adverseApplicable);
             await db.SaveChangesAsync(ct);
-            return attempt;
-        }, ct);
+            return effectiveDueAt is { } dueAt
+                ? new(reserve ? PositionEvaluationClaimKind.Reserve : PositionEvaluationClaimKind.Early, dueAt, now, timestamp)
+                : null;
+        }, ct, PositionEvaluationCommitPhase.Preflight);
+
+        lease.Timing ??= timing;
+        return timing is not null;
+    }
+
+    private static DateTimeOffset? EarliestDueAt(params ReadOnlySpan<DateTimeOffset?> dueDates)
+    {
+        DateTimeOffset? earliest = null;
+        foreach (var due in dueDates)
+        {
+            if (due is not null && (earliest is null || due < earliest))
+                earliest = due;
+        }
+
+        return earliest;
+    }
 
     private bool IsPortfolioApplicable(
         PositionEvaluationSignalEntity signal, Recommendation? recommendation,
@@ -274,13 +305,15 @@ internal sealed partial class PositionEvaluationSignalStore(
         return signal;
     }
 
-    private async Task<T> InTransactionAsync<T>(Func<NpgsqlTransaction, DateTimeOffset, Task<T>> execute, CancellationToken ct)
+    private async Task<T> InTransactionAsync<T>(
+        Func<NpgsqlTransaction, DateTimeOffset, Task<T>> execute, CancellationToken ct,
+        PositionEvaluationCommitPhase? phase = null)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var sql = (NpgsqlTransaction)tx.GetDbTransaction();
+        await using var tx = new PositionEvaluationCommitScope(await db.Database.BeginTransactionAsync(ct));
+        var sql = (NpgsqlTransaction)tx.Transaction.GetDbTransaction();
         var now = await clock.GetUtcNowAsync(sql, ct);
         var result = await execute(sql, now);
-        await tx.CommitAsync(ct);
+        await tx.CommitAsync(phase, ct);
         db.ChangeTracker.Clear();
         return result;
     }

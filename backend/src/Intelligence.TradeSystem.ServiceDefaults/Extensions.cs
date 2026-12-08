@@ -22,6 +22,8 @@ public static class Extensions
         "Intelligence.TradeSystem.Infrastructure.BackgroundSync";
     private const string ApplicationEventsTelemetryName =
         "Intelligence.TradeSystem.Infrastructure.ApplicationEvents";
+    private const string PositionEvaluationSchedulingTelemetryName =
+        "Intelligence.TradeSystem.Infrastructure.PositionEvaluationScheduling";
     private const string PublicMarketSnapshotCacheTelemetryName =
         "Intelligence.TradeSystem.Infrastructure.MarketCaching";
     private const string RealtimeObservationTelemetryName =
@@ -73,6 +75,7 @@ public static class Extensions
                     .AddMeter(BybitExchangeTelemetryName)
                     .AddMeter(BackgroundSyncTelemetryName)
                     .AddMeter(ApplicationEventsTelemetryName)
+                    .AddMeter(PositionEvaluationSchedulingTelemetryName)
                     .AddMeter(PublicMarketSnapshotCacheTelemetryName)
                     .AddMeter(RealtimeObservationTelemetryName)
                     .AddMeter(RealtimeProcessingTelemetryName);

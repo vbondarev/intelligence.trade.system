@@ -247,11 +247,12 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
     private sealed class RollbackAfterMonitoringEvaluation(IPositionEvaluationTransaction inner) : IPositionEvaluationTransaction
     {
         public Task ExecuteAsync(UserId userId, PositionId positionId, Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default) => inner.ExecuteAsync(userId, positionId, async token =>
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false) => inner.ExecuteAsync(userId, positionId, async token =>
         {
             await operation(token);
             throw new InvalidOperationException("Тестовый откат после добавления события сопровождения.");
-        }, cancellationToken);
+        }, cancellationToken, classifyCommitFailure);
     }
 
     [Fact]
@@ -1082,7 +1083,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             UserId userId,
             PositionId positionId,
             Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false)
         {
             await Task.Yield();
             barrier.SignalAndWait(cancellationToken);
@@ -1090,7 +1092,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
                 userId,
                 positionId,
                 operation,
-                cancellationToken);
+                cancellationToken, classifyCommitFailure);
         }
     }
 
@@ -1111,7 +1113,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             UserId userId,
             PositionId positionId,
             Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false)
         {
             coordinator.Reached.TrySetResult(null);
             await coordinator.Continue.Task.WaitAsync(cancellationToken);
@@ -1119,7 +1122,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
                 userId,
                 positionId,
                 operation,
-                cancellationToken);
+                cancellationToken, classifyCommitFailure);
         }
     }
 
@@ -1265,7 +1268,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             UserId userId,
             PositionId positionId,
             Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false)
         {
             ArgumentNullException.ThrowIfNull(operation);
 
@@ -1429,7 +1433,8 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
             UserId userId,
             PositionId positionId,
             Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false)
         {
             if (isEarlier)
             {
@@ -1439,7 +1444,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
                     userId,
                     positionId,
                     operation,
-                    cancellationToken);
+                    cancellationToken, classifyCommitFailure);
                 return;
             }
 
@@ -1449,7 +1454,7 @@ public sealed partial class PositionEvaluationConcurrencyPostgreSqlTests(
                     userId,
                     positionId,
                     operation,
-                    cancellationToken);
+                    cancellationToken, classifyCommitFailure);
                 coordinator.LaterCompleted.TrySetResult(null);
             }
             catch (Exception exception)

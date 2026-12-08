@@ -321,7 +321,8 @@ public sealed partial class AuthenticationIntegrationTests
     }
 
     private sealed class ScheduleTestMarket(
-        DateTimeOffset capturedAt, Func<CancellationToken, Task>? beforeSnapshot = null) : IMarketSnapshotService
+        DateTimeOffset capturedAt, Func<CancellationToken, Task>? beforeSnapshot = null,
+        Func<MarketSnapshot, MarketSnapshot>? configureSnapshot = null) : IMarketSnapshotService
     {
         public async Task<MarketSnapshot> BuildSnapshotAsync(
             ExchangeId exchangeId, string symbol, MarketCategory category, CancellationToken cancellationToken = default)
@@ -349,7 +350,7 @@ public sealed partial class AuthenticationIntegrationTests
                 TrendStrengthScore = 0.8m,
             };
 
-            return new MarketSnapshot
+            var snapshot = new MarketSnapshot
             {
                 Exchange = exchangeId.ToString(),
                 Symbol = symbol,
@@ -365,6 +366,7 @@ public sealed partial class AuthenticationIntegrationTests
                 D1 = timeframe with { Timeframe = "1d" },
                 Sentiment = new(),
             };
+            return configureSnapshot?.Invoke(snapshot) ?? snapshot;
         }
     }
 }

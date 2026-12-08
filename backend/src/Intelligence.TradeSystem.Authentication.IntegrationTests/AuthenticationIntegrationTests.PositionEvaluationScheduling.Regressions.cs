@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using Intelligence.TradeSystem.Application.Evaluations;
 using Intelligence.TradeSystem.Application.Events;
 using Intelligence.TradeSystem.Application.Market;
@@ -12,8 +13,10 @@ using Intelligence.TradeSystem.Infrastructure;
 using Intelligence.TradeSystem.Infrastructure.Evaluation.Scheduling;
 using Intelligence.TradeSystem.Infrastructure.Persistence;
 using Intelligence.TradeSystem.Infrastructure.Persistence.Entities;
+using Intelligence.TradeSystem.MarketIntelligence.Snapshots;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -130,6 +133,8 @@ public sealed partial class AuthenticationIntegrationTests
             await run.Worker.SweepAsync(default);
             Assert.Contains(run.Log.Messages, message => message.Contains(
                 "PortfolioInconsistent", StringComparison.Ordinal));
+            var diagnostic = Assert.Single(run.Log.Attempts, item => Equals(item["Outcome"], "not_evaluable"));
+            Assert.Equal(PositionEvaluationNotEvaluableReason.PortfolioInconsistent, diagnostic["NotEvaluableReason"]);
             Assert.Equal(calls, run.Market.Calls);
             var retry = await AssertCheckedWithoutSuccessAsync(run.Db, positionId, previous, previous.NextCheckAt, before);
 
@@ -168,6 +173,7 @@ public sealed partial class AuthenticationIntegrationTests
             }
 
             Assert.Contains(run.Log.Messages, message => message.Contains("ConcurrencyConflict", StringComparison.Ordinal));
+            Assert.Single(run.Log.Attempts, item => Equals(item["Outcome"], "concurrency_conflict"));
             var retry = await AssertCheckedWithoutSuccessAsync(run.Db, positionId, previous, previous.NextCheckAt, before);
             run.Market.BeforeSnapshot = null;
             await AssertWorkerRetryAsync(run, retry.NextCheckAt, before);
@@ -205,6 +211,9 @@ public sealed partial class AuthenticationIntegrationTests
                 await worker.SweepAsync(default);
 
             Assert.Contains(run.Log.Messages, message => message.Contains("Schedule completion write failed", StringComparison.Ordinal));
+            var diagnostic = Assert.Single(run.Log.Attempts, item => Equals(item["Phase"], "finish"));
+            Assert.Equal("technical_error", diagnostic["Outcome"]);
+            Assert.Equal("market_unavailable", diagnostic["EvaluationOutcome"]);
             var retained = await ReadScheduleAsync(run.Db, positionA);
             Assert.Equal(previousA.LastCheckedAt, retained.LastCheckedAt);
             Assert.Equal(previousA.LastSucceededAt, retained.LastSucceededAt);
@@ -244,9 +253,12 @@ public sealed partial class AuthenticationIntegrationTests
             run.Clock.Set(schedule.NextCheckAt);
             await run.Worker.SweepAsync(default);
             Assert.Equal(1, acknowledgement.Throws);
-            Assert.Contains(run.Log.Messages, message => message.Contains("IOException", StringComparison.Ordinal));
-            Assert.Contains(run.Log.Messages, message => message.Contains(
-                "Schedule completion skipped because the attempt no longer owns the lease.", StringComparison.Ordinal));
+            var diagnostic = Assert.Single(run.Log.Attempts);
+            Assert.Equal("commit_unconfirmed", diagnostic["Outcome"]);
+            Assert.Equal("evaluation", diagnostic["Phase"]);
+            Assert.Equal("lease_lost", diagnostic["FinishOutcome"]);
+            Assert.DoesNotContain(run.Log.Messages, message => message.Contains(
+                CommitAcknowledgementFault.PrivateMessage, StringComparison.Ordinal));
             await AssertScheduledSuccessAsync(run.Db, positionId, schedule.NextCheckAt, before);
 
             var committed = await ReadEvaluationWritesAsync(run.Db, positionId);
@@ -267,46 +279,59 @@ public sealed partial class AuthenticationIntegrationTests
     }
 
     private Task WithScheduleRegressionAsync(
-        Func<ScheduleRegression, Task> scenario, CommitAcknowledgementFault? acknowledgement = null, bool earlyTriggers = false) =>
+        Func<ScheduleRegression, Task> scenario,
+        CommitAcknowledgementFault? acknowledgement = null,
+        bool earlyTriggers = false,
+        Action<IServiceCollection>? configure = null) =>
         Fixture.WithIsolatedBusinessDatabaseAsync(async connectionString =>
         {
             var now = TimestampCanonicalizer.ToUtcMicroseconds(DateTimeOffset.UtcNow);
             var options = new DbContextOptionsBuilder<TradeSystemDbContext>().UseNpgsql(connectionString).Options;
             var position = await SeedScheduledPositionAsync(options, now, completePortfolio: earlyTriggers);
             var clock = new ControlledScheduleClock(now);
+            var elapsedTime = new ScheduleElapsedTimeProvider();
             var market = new ScheduleMarketProbe();
             var log = new ScheduleRegressionLogger();
             using var root = new AuthenticationIntegrationFixture.ApiWebApplicationFactory(identityFactory, connectionString);
-            using var host = root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            using var host = root.WithWebHostBuilder(builder => builder
+                .UseSetting("ApplicationEventOutboxDispatcher:Enabled", "false")
+                .ConfigureTestServices(services =>
             {
                 services.AddPositionEvaluationScheduling(new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {
                         ["PositionEvaluationScheduling:Interval"] = "00:00:30",
+                        ["PositionEvaluationScheduling:Enabled"] = "false",
                         ["PositionEvaluationScheduling:EarlyTriggersEnabled"] = earlyTriggers ? "true" : "false",
                     }).Build());
                 services.Replace(ServiceDescriptor.Singleton<PositionEvaluationScheduleClock>(clock));
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(elapsedTime));
                 if (earlyTriggers)
                 {
                     services.Replace(ServiceDescriptor.Singleton(new PositionEvaluationPolicySettings(
                         PositionAssessmentRules.Default, new PortfolioRiskPolicySettings(20m, 200m, 100m))));
                 }
                 services.RemoveAll<IMarketSnapshotService>();
-                services.AddScoped<IMarketSnapshotService>(_ => new ScheduleTestMarket(now, market.ObserveAsync));
+                services.AddScoped<IMarketSnapshotService>(_ => new ScheduleTestMarket(now, market.ObserveAsync,
+                    market.ConfigureSnapshot));
 
                 if (acknowledgement is not null)
                 {
+                    services.ConfigureDbContext<TradeSystemDbContext>(options => options.AddInterceptors(acknowledgement));
                     services.Replace(ServiceDescriptor.Scoped<IPositionEvaluationTransaction>(provider =>
-                        new LostCommitAcknowledgementTransaction(
+                        new InterceptedEvaluationTransaction(
                             new PositionEvaluationTransaction(provider.GetRequiredService<TradeSystemDbContext>()),
                             acknowledgement)));
                 }
+
+                configure?.Invoke(services);
             }));
 
             await using var db = new TradeSystemDbContext(options);
             var scopeFactory = host.Services.GetRequiredService<IServiceScopeFactory>();
-            using var worker = CreateRegressionWorker(scopeFactory, log, maxChecks: 1, earlyTriggers);
-            await scenario(new ScheduleRegression(db, options, scopeFactory, position, now, clock, market, log, worker));
+            using var worker = CreateRegressionWorker(scopeFactory, log, maxChecks: 1, earlyTriggers, elapsedTime);
+            await scenario(new ScheduleRegression(db, options, scopeFactory, position, now, clock, elapsedTime, market, log,
+                worker, earlyTriggers));
         });
 
     private static async Task<PositionEvaluationScheduleEntity> EstablishScheduledSuccessAsync(ScheduleRegression run)
@@ -317,6 +342,7 @@ public sealed partial class AuthenticationIntegrationTests
         var before = await ReadEvaluationWritesAsync(run.Db, positionId);
         run.Clock.Set(schedule.NextCheckAt);
         await run.Worker.SweepAsync(default);
+        Assert.Contains(run.Log.Attempts, attempt => Equals(attempt["Outcome"], "succeeded"));
         await AssertScheduledSuccessAsync(run.Db, positionId, schedule.NextCheckAt, before);
         return await ReadScheduleAsync(run.Db, positionId);
     }
@@ -372,6 +398,8 @@ public sealed partial class AuthenticationIntegrationTests
         Assert.Equal(expected.Assessments, actual.Assessments);
         Assert.Equal(expected.Recommendations, actual.Recommendations);
         Assert.Equal(expected.Events, actual.Events);
+        Assert.Equal(expected.Comparisons, actual.Comparisons);
+        Assert.Equal(expected.MonitoringRecords, actual.MonitoringRecords);
     }
 
     private static Task<PositionEvaluationScheduleEntity> ReadScheduleAsync(TradeSystemDbContext db, Guid positionId) =>
@@ -385,11 +413,21 @@ public sealed partial class AuthenticationIntegrationTests
             .OrderBy(row => row.Id)
             .Select(row => new RecommendationWrite(row.Id, row.AssessmentId, row.Status, row.Version))
             .ToArrayAsync();
+        var comparisons = await db.Set<PositionAssessmentComparisonEntity>().AsNoTracking()
+            .Where(row => row.PositionId == positionId).OrderBy(row => row.AssessmentId)
+            .Select(row => new ComparisonWrite(row.AssessmentId, row.MonitoringOccurredAt)).ToArrayAsync();
         var events = await db.OutboxMessages.AsNoTracking()
             .Where(row => row.EventType == ApplicationEventTypes.PositionEvaluationUpdated)
             .OrderBy(row => row.EventId).ToArrayAsync();
+        var monitoring = await db.OutboxMessages.AsNoTracking()
+            .Where(row => row.EventType == ApplicationEventTypes.PositionMonitoringRecorded)
+            .OrderBy(row => row.EventId).ToArrayAsync();
         return new EvaluationWrites(assessments, recommendations, events
             .Select(row => (PositionEvaluationUpdatedEventV1)ApplicationEventSerializer.Deserialize(
+                row.EventType, row.SchemaVersion, row.Payload))
+            .Where(message => message.PositionId == positionId)
+            .Select(message => message.EventId).ToArray(), comparisons, monitoring
+            .Select(row => (PositionMonitoringRecordedEventV1)ApplicationEventSerializer.Deserialize(
                 row.EventType, row.SchemaVersion, row.Payload))
             .Where(message => message.PositionId == positionId)
             .Select(message => message.EventId).ToArray());
@@ -421,7 +459,10 @@ public sealed partial class AuthenticationIntegrationTests
 
     private sealed record RecommendationWrite(Guid Id, Guid AssessmentId, RecommendationStatus Status, long Version);
 
-    private sealed record EvaluationWrites(Guid[] Assessments, RecommendationWrite[] Recommendations, Guid[] Events);
+    private sealed record ComparisonWrite(Guid AssessmentId, DateTimeOffset? MonitoringOccurredAt);
+
+    private sealed record EvaluationWrites(
+        Guid[] Assessments, RecommendationWrite[] Recommendations, Guid[] Events, ComparisonWrite[] Comparisons, Guid[] MonitoringRecords);
 
     private sealed record ScheduleRegression(
         TradeSystemDbContext Db,
@@ -430,26 +471,42 @@ public sealed partial class AuthenticationIntegrationTests
         Position Position,
         DateTimeOffset InitialTime,
         ControlledScheduleClock Clock,
+        ScheduleElapsedTimeProvider ElapsedTime,
         ScheduleMarketProbe Market,
         ScheduleRegressionLogger Log,
-        PositionEvaluationScheduleWorker Worker)
+        PositionEvaluationScheduleWorker Worker,
+        bool EarlyTriggers)
     {
-        public PositionEvaluationScheduleWorker CreateWorker(int maxChecks = 1) =>
-            CreateRegressionWorker(ScopeFactory, Log, maxChecks);
+        public PositionEvaluationScheduleWorker CreateWorker(int maxChecks = 1, TimeSpan? attemptTimeout = null) =>
+            CreateRegressionWorker(ScopeFactory, Log, maxChecks, EarlyTriggers, ElapsedTime, attemptTimeout);
     }
 
     private static PositionEvaluationScheduleWorker CreateRegressionWorker(
-        IServiceScopeFactory scopeFactory, ScheduleRegressionLogger log, int maxChecks, bool earlyTriggers = false) =>
+        IServiceScopeFactory scopeFactory, ScheduleRegressionLogger log, int maxChecks, bool earlyTriggers = false,
+        TimeProvider? elapsedTime = null, TimeSpan? attemptTimeout = null) =>
         new(scopeFactory,
             Options.Create(new PositionEvaluationScheduleOptions
             {
                 Interval = RegressionInterval,
                 EarlyTriggersEnabled = earlyTriggers,
                 MaxChecksPerSweep = maxChecks,
-                AttemptTimeout = TimeSpan.FromSeconds(5),
+                AttemptTimeout = attemptTimeout ?? TimeSpan.FromSeconds(5),
                 LeaseDuration = TimeSpan.FromSeconds(10),
             }),
-            TimeProvider.System, log);
+            elapsedTime ?? TimeProvider.System, log);
+
+    private sealed class ScheduleElapsedTimeProvider : TimeProvider
+    {
+        private long ticks;
+
+        public TimeSpan AdvancePerRead { get; set; }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Add(ref ticks, AdvancePerRead.Ticks) - AdvancePerRead.Ticks;
+
+        public void Advance(TimeSpan elapsed) => Interlocked.Add(ref ticks, elapsed.Ticks);
+    }
 
     private sealed class ScheduleMarketProbe
     {
@@ -457,6 +514,10 @@ public sealed partial class AuthenticationIntegrationTests
 
         public int Calls => Volatile.Read(ref calls);
         public Func<CancellationToken, Task>? BeforeSnapshot { get; set; }
+
+        public Func<MarketSnapshot, MarketSnapshot>? Transform { get; set; }
+
+        public MarketSnapshot ConfigureSnapshot(MarketSnapshot snapshot) => Transform?.Invoke(snapshot) ?? snapshot;
 
         public Task ObserveAsync(CancellationToken token)
         {
@@ -469,34 +530,81 @@ public sealed partial class AuthenticationIntegrationTests
     {
         public ConcurrentQueue<string> Messages { get; } = new();
 
+        public ConcurrentQueue<IReadOnlyDictionary<string, object?>> Attempts { get; } = new();
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(
             LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Enqueue(formatter(state, exception));
+            Func<TState, Exception?, string> formatter)
+        {
+            Messages.Enqueue(formatter(state, exception));
+            if (logLevel == LogLevel.Information &&
+                state is IReadOnlyList<KeyValuePair<string, object?>> properties &&
+                properties.Any(property => property.Key == "ClaimKind"))
+            {
+                Attempts.Enqueue(properties.ToDictionary());
+            }
+        }
     }
 
-    private sealed class CommitAcknowledgementFault
+    private sealed class CommitAcknowledgementFault(bool beforeCommit = false) : DbTransactionInterceptor
     {
+        private readonly AsyncLocal<bool> evaluationCommit = new();
         private int throws;
+
+        public const string PrivateMessage = "test-only sensitive payload in commit acknowledgement";
 
         public int Throws => Volatile.Read(ref throws);
 
-        public bool Trigger() => Interlocked.CompareExchange(ref throws, 1, 0) == 0;
+        public async Task ObserveEvaluationAsync(Func<Task> evaluation)
+        {
+            evaluationCommit.Value = true;
+            try
+            {
+                await evaluation();
+            }
+            finally
+            {
+                evaluationCommit.Value = false;
+            }
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (!beforeCommit)
+                ThrowOnce();
+
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData,
+            InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (beforeCommit)
+                ThrowOnce();
+
+            return ValueTask.FromResult(result);
+        }
+
+        private void ThrowOnce()
+        {
+            if (evaluationCommit.Value && Interlocked.CompareExchange(ref throws, 1, 0) == 0)
+                throw new IOException(PrivateMessage);
+        }
     }
 
-    private sealed class LostCommitAcknowledgementTransaction(
+    private sealed class InterceptedEvaluationTransaction(
         IPositionEvaluationTransaction inner, CommitAcknowledgementFault fault) : IPositionEvaluationTransaction
     {
-        public async Task ExecuteAsync(
+        public Task ExecuteAsync(
             UserId userId, PositionId positionId, Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default)
-        {
-            await inner.ExecuteAsync(userId, positionId, operation, cancellationToken);
-            if (fault.Trigger())
-                throw new IOException("Тестовая потеря подтверждения commit.");
-        }
+            CancellationToken cancellationToken = default, bool classifyCommitFailure = false) =>
+            fault.ObserveEvaluationAsync(() => inner.ExecuteAsync(userId, positionId, operation, cancellationToken,
+                classifyCommitFailure));
     }
 }

@@ -46,9 +46,9 @@ internal sealed class PositionEvaluationMarketEpisode
 
     internal bool IsApplicable(bool? inside) => RequestedAt.HasValue && inside == true;
 
-    internal void Start(bool? inside)
+    internal void Start(bool applicable)
     {
-        if (IsApplicable(inside))
+        if (applicable)
             Attempted = true;
 
         RequestedAt = null;
