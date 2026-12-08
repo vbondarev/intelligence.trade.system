@@ -23,6 +23,7 @@ public sealed class TradeSystemDbContext(DbContextOptions<TradeSystemDbContext> 
     public DbSet<RecommendationStabilityStateEntity> RecommendationStabilityStates =>
         Set<RecommendationStabilityStateEntity>();
     public DbSet<OutboxMessageEntity> OutboxMessages => Set<OutboxMessageEntity>();
+    public DbSet<OutboxRecoveryEntity> OutboxRecoveries => Set<OutboxRecoveryEntity>();
     public DbSet<ExchangeRealtimeObservationEntity> ExchangeRealtimeObservations =>
         Set<ExchangeRealtimeObservationEntity>();
     public DbSet<PositionObservationCursorEntity> PositionObservationCursors =>

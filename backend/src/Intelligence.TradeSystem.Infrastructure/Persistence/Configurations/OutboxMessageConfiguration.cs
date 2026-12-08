@@ -16,6 +16,12 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
             table.HasCheckConstraint(
                 "ck_outbox_messages_attempt_count_non_negative",
                 "attempt_count >= 0");
+            table.HasCheckConstraint("ck_outbox_messages_delivery_generation", "delivery_generation >= 0");
+            table.HasCheckConstraint("ck_outbox_messages_exclusive_outcome",
+                "processed_at IS NULL OR terminal_failed_at IS NULL");
+            table.HasCheckConstraint("ck_outbox_messages_lifecycle_key",
+                "(lifecycle_user_id IS NULL AND lifecycle_position_id IS NULL AND lifecycle_sequence IS NULL) OR " +
+                "(lifecycle_user_id IS NOT NULL AND lifecycle_position_id IS NOT NULL AND lifecycle_sequence IS NOT NULL AND lifecycle_sequence > 0)");
         });
         builder.HasKey(message => message.EventId);
 
@@ -66,16 +72,33 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
             .HasColumnName("processed_at")
             .HasColumnType("timestamp with time zone");
 
+        builder.Ignore(message => message.LifecycleKey);
+        builder.Property(message => message.TerminalFailedAt).HasColumnName("terminal_failed_at");
+        builder.Property(message => message.LastFailureAt).HasColumnName("last_failure_at");
+        builder.Property(message => message.LastFailureCategory)
+            .HasColumnName("last_failure_category").HasConversion<string>().HasMaxLength(32);
+        builder.Property(message => message.DeliveryGeneration).HasColumnName("delivery_generation").HasDefaultValue(0);
+        builder.Property(message => message.LifecycleUserId).HasColumnName("lifecycle_user_id");
+        builder.Property(message => message.LifecyclePositionId).HasColumnName("lifecycle_position_id");
+        builder.Property(message => message.LifecycleSequence).HasColumnName("lifecycle_sequence");
+        builder.Property(message => message.LifecycleGap).HasColumnName("lifecycle_gap").HasDefaultValue(false);
+        builder.HasIndex(message => new
+            {
+                message.LifecycleUserId, message.LifecyclePositionId, message.LifecycleSequence, message.EventId,
+            })
+            .HasFilter("processed_at IS NULL AND lifecycle_position_id IS NOT NULL")
+            .HasDatabaseName("ix_outbox_messages_lifecycle_pending");
+
         builder.HasIndex(message => new
         {
             message.NextAttemptAt,
             message.CreatedAt,
         })
-        .HasFilter("\"processed_at\" IS NULL")
+        .HasFilter("processed_at IS NULL AND terminal_failed_at IS NULL")
         .HasDatabaseName("ix_outbox_messages_pending");
 
         builder.HasIndex(message => message.ClaimExpiresAt)
-            .HasFilter("\"processed_at\" IS NULL")
+            .HasFilter("processed_at IS NULL AND terminal_failed_at IS NULL")
             .HasDatabaseName("ix_outbox_messages_claim_expiry");
     }
 }

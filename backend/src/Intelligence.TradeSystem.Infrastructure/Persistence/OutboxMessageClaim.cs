@@ -11,4 +11,6 @@ public sealed record OutboxMessageClaim(
     string ClaimedBy,
     Guid ClaimToken,
     DateTimeOffset ClaimedAt,
-    DateTimeOffset ClaimExpiresAt);
+    DateTimeOffset ClaimExpiresAt,
+    int DeliveryGeneration = 0,
+    OutboxLifecycleKey? LifecycleKey = null);

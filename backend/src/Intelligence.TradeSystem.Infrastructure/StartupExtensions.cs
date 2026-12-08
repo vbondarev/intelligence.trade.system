@@ -107,6 +107,7 @@ public static class StartupExtensions
         services.AddScoped<PositionReadService>();
         services.AddScoped<PositionTimelineService>();
         services.AddScoped<ApplicationEventOutbox>();
+        services.AddScoped<OutboxOperations>();
         services.AddScoped<IApplicationEventOutbox>(
             serviceProvider => serviceProvider.GetRequiredService<ApplicationEventOutbox>());
         services.AddScoped<IOutboxMessageStore>(

@@ -4,65 +4,34 @@ namespace Intelligence.TradeSystem.Infrastructure.ApplicationEvents;
 
 internal static partial class ApplicationEventOutboxLogMessages
 {
-    [LoggerMessage(
-        EventId = 1200,
-        Level = LogLevel.Information,
-        Message = "Application event outbox dispatcher is disabled by configuration.")]
+    [LoggerMessage(1200, LogLevel.Information, "Application event outbox dispatcher is disabled by configuration.")]
     public static partial void LogDisabled(ILogger logger);
 
-    [LoggerMessage(
-        EventId = 1201,
-        Level = LogLevel.Information,
-        Message = "Application event outbox dispatcher is stopping.")]
+    [LoggerMessage(1201, LogLevel.Information, "Application event outbox dispatcher is stopping.")]
     public static partial void LogStopping(ILogger logger);
 
-    [LoggerMessage(
-        EventId = 1202,
-        Level = LogLevel.Error,
-        Message = "Application event outbox claim failed. ExceptionType={ExceptionType}")]
+    [LoggerMessage(1202, LogLevel.Error, "Application event outbox claim failed. ExceptionType={ExceptionType}")]
     public static partial void LogClaimFailed(ILogger logger, string? exceptionType);
 
-    [LoggerMessage(
-        EventId = 1203,
-        Level = LogLevel.Warning,
-        Message = "Application event has no registered handlers. EventId={EventId}, " +
-                  "EventType={EventType}, AttemptCount={AttemptCount}")]
-    public static partial void LogNoHandlers(
-        ILogger logger,
-        Guid eventId,
-        string eventType,
-        int attemptCount);
+    [LoggerMessage(1204, LogLevel.Warning,
+        "Application event delivery failed. EventId={EventId}, EventType={EventType}, FailureCategory={FailureCategory}, Outcome={Outcome}")]
+    public static partial void LogDeliveryFailed(ILogger logger, Guid eventId, string eventType,
+        string? failureCategory, string outcome);
 
-    [LoggerMessage(
-        EventId = 1204,
-        Level = LogLevel.Error,
-        Message = "Application event delivery failed. EventId={EventId}, " +
-                  "EventType={EventType}, AttemptCount={AttemptCount}, ExceptionType={ExceptionType}")]
-    public static partial void LogDeliveryFailed(
-        ILogger logger,
-        Guid eventId,
-        string eventType,
-        int attemptCount,
-        string? exceptionType);
+    [LoggerMessage(1205, LogLevel.Debug, "Application event delivered. EventId={EventId}, EventType={EventType}")]
+    public static partial void LogDelivered(ILogger logger, Guid eventId, string eventType);
 
-    [LoggerMessage(
-        EventId = 1206,
-        Level = LogLevel.Error,
-        Message = "Application event retry could not be scheduled. EventId={EventId}, " +
-                  "EventType={EventType}, AttemptCount={AttemptCount}, ExceptionType={ExceptionType}")]
-    public static partial void LogRetryScheduleFailed(
-        ILogger logger,
-        Guid eventId,
-        string eventType,
-        int attemptCount,
-        string? exceptionType);
+    [LoggerMessage(1207, LogLevel.Warning,
+        "Application event delivery outcome is uncertain. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
+    public static partial void LogCommitUnknown(ILogger logger, Guid eventId, string eventType, string? exceptionType);
 
-    [LoggerMessage(
-        EventId = 1205,
-        Level = LogLevel.Debug,
-        Message = "Application event delivered. EventId={EventId}, EventType={EventType}")]
-    public static partial void LogDelivered(
-        ILogger logger,
-        Guid eventId,
-        string eventType);
+    [LoggerMessage(1208, LogLevel.Information, "Application event persisted outcome. EventId={EventId}, Outcome={Outcome}")]
+    public static partial void LogPersistedOutcome(ILogger logger, Guid eventId, string outcome);
+
+    [LoggerMessage(1209, LogLevel.Warning,
+        "Application event lease could not be verified. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
+    public static partial void LogLeaseUnverified(ILogger logger, Guid eventId, string eventType, string? exceptionType);
+
+    [LoggerMessage(1210, LogLevel.Warning, "Outbox state sampling failed. ExceptionType={ExceptionType}")]
+    public static partial void LogStateSampleFailed(ILogger logger, string? exceptionType);
 }
