@@ -343,6 +343,7 @@ jobs:
       actions: read
     outputs:
       verified: ${{ steps.lookup.outputs.verified }}
+      proof_version: ${{ steps.lookup.outputs.proof_version }}
       ref: ${{ steps.lookup.outputs.ref }}
       before: ${{ steps.lookup.outputs.before }}
       after: ${{ steps.lookup.outputs.after }}
@@ -353,7 +354,7 @@ jobs:
       tree: ${{ steps.lookup.outputs.tree }}
       reason: ${{ steps.lookup.outputs.reason }}
     steps:
-      - name: Find equivalent PR E2E for the current push
+      - name: Найти подходящую попытку CI в PR для текущего push
         id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
@@ -373,7 +374,11 @@ jobs:
           from urllib.request import Request, urlopen
 
           WORKFLOW = ".github/workflows/build.yml"
-          E2E_JOB = "Full stack · Containers & E2E (PR)"
+          TREE_MARKERS = {
+              "Backend · Build, Tests & Coverage": "PR backend tree v1",
+              "Frontend · Build & Checks": "PR frontend tree v1",
+              "Full stack · Containers & E2E (PR)": "PR E2E tree v1",
+          }
 
           class NoProof(Exception):
               pass
@@ -508,30 +513,37 @@ jobs:
                   raise NoProof("merged pull request metadata does not match")
               return pr["number"], pr["head"]["sha"]
 
-          def attempt_tree(api, run_id, attempt, head, marker, merged_at):
-              names = (E2E_JOB, "ci-gate")
+          def attempt_checkouts(api, run_id, attempt, head, identity, merged_at, target_tree):
+              names = {*TREE_MARKERS, "ci-gate"}
               jobs = [
                   job for job in api.items(f"actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
                   if job["name"] in names
               ]
-              if len(jobs) != 2 or {job["name"] for job in jobs} != set(names):
+              if len(jobs) != len(names) or {job["name"] for job in jobs} != names:
                   return None
+
+              checkouts = set()
               for job in jobs:
                   if (job["run_id"] != run_id or job["run_attempt"] != attempt or job["head_sha"] != head
                       or job["status"] != "completed" or job["conclusion"] != "success"
                       or timestamp(job["completed_at"]) > merged_at):
                       return None
-              e2e = next(job for job in jobs if job["name"] == E2E_JOB)
-              proof_steps = [step for step in e2e["steps"] if step["name"].startswith("PR E2E tree v1")]
-              if len(proof_steps) != 1 or proof_steps[0]["conclusion"] != "success":
-                  return None
-              match = re.fullmatch(re.escape(marker) + r" ([0-9a-f]{40}) ([0-9a-f]{40})", proof_steps[0]["name"])
-              if not match or not all(is_sha(value) for value in match.groups()):
-                  return None
-              return match.groups()
+                  prefix = TREE_MARKERS.get(job["name"])
+                  if prefix is None:
+                      continue
+                  steps = [step for step in job["steps"] if step["name"].startswith(prefix)]
+                  if len(steps) != 1 or steps[0]["status"] != "completed" or steps[0]["conclusion"] != "success":
+                      return None
+                  match = re.fullmatch(re.escape(f"{prefix} {identity}") + r" ([0-9a-f]{40}) ([0-9a-f]{40})",
+                                       steps[0]["name"])
+                  if not match or not is_sha(match[1]) or match[2] != target_tree:
+                      return None
+                  checkouts.add(match[1])
+              return checkouts
 
           def find_attempt(api, current_run, repo_id, pr, branch, head, merged_at, target_tree):
-              marker = f"PR E2E tree v1 {repo_id} {pr} {branch} {head}"
+              identity = f"{repo_id} {pr} {branch} {head}"
+              verified_checkouts = set()
               for run in api.items("actions/workflows/build.yml/runs", "workflow_runs",
                                    event="pull_request", head_sha=head):
                   if (run["workflow_id"] != current_run["workflow_id"] or run["path"] != WORKFLOW
@@ -539,14 +551,19 @@ jobs:
                       or run["repository"]["id"] != repo_id or run["run_number"] >= current_run["run_number"]
                       or not is_positive_int(run["id"]) or not is_positive_int(run["run_attempt"])):
                       continue
-                  # Rerun или правка описания могли пропустить E2E. Ищем исходную попытку.
+                  # Rerun или правка описания могли пропустить проверки. Ищем исходную попытку.
                   for attempt in range(run["run_attempt"], 0, -1):
-                      proof = attempt_tree(api, run["id"], attempt, head, marker, merged_at)
-                      if proof and proof[1] == target_tree:
-                          checkout = api.get(f"git/commits/{proof[0]}")
-                          if (checkout["sha"] == proof[0] and checkout["tree"]["sha"] == target_tree):
-                              return run["id"], attempt
-              raise NoProof("no successful PR E2E attempt on the pushed tree")
+                      checkouts = attempt_checkouts(api, run["id"], attempt, head, identity, merged_at, target_tree)
+                      if not checkouts:
+                          continue
+                      for sha in sorted(checkouts - verified_checkouts):
+                          checkout = api.get(f"git/commits/{sha}")
+                          if checkout["sha"] != sha or checkout["tree"]["sha"] != target_tree:
+                              break
+                          verified_checkouts.add(sha)
+                      else:
+                          return run["id"], attempt
+              raise NoProof("Нет успешной попытки CI в PR с backend, frontend и E2E на итоговом дереве")
 
           def find_proof():
               event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -563,7 +580,7 @@ jobs:
                   or not is_positive_int(repo_id) or not is_positive_int(run_id)
                   or not is_sha(before) or not is_sha(after) or before == after
                   or any(event[field] is not False for field in ("created", "deleted", "forced"))):
-                  raise NoProof("push is not eligible for E2E reuse")
+                  raise NoProof("Для этого push нельзя переиспользовать результаты CI")
 
               api = Api(repo, repo_id)
               current_run = api.get(f"actions/runs/{run_id}")
@@ -583,13 +600,14 @@ jobs:
               source_run, source_attempt = find_attempt(api, current_run, repo_id, pr, branch, head, when, tree)
               branch_protection(api, ref)
               return {
-                  "verified": "true", "ref": ref, "before": before, "after": after, "activity_id": activity_id,
+                  "verified": "true", "proof_version": "1", "ref": ref, "before": before, "after": after,
+                  "activity_id": activity_id,
                   "pr": pr, "source_run": source_run, "source_attempt": source_attempt, "tree": tree,
               }
 
           try:
               proof = find_proof()
-              reason = "verified same tree in a completed PR E2E attempt"
+              reason = "Backend, frontend, E2E и ci-gate прошли в одной попытке CI в PR на итоговом дереве"
           except NoProof as error:
               proof = {}
               reason = str(error)
@@ -724,20 +742,54 @@ jobs:
   backend:
     name: Backend · Build, Tests & Coverage
     runs-on: ubuntu-latest
-    needs: [classify-changes, pr-ci-reuse]
+    needs: [classify-changes, pr-ci-reuse, post-merge-e2e-reuse]
     if: &run_full_checks >-
       !cancelled() && needs['classify-changes'].result == 'success' &&
       needs['classify-changes'].outputs.ci_path == 'full' &&
       !(needs['pr-ci-reuse'].result == 'success' &&
       needs['pr-ci-reuse'].outputs.source_run != '' &&
       needs['pr-ci-reuse'].outputs.source_attempt != '' &&
-      needs['pr-ci-reuse'].outputs.snapshot == needs['classify-changes'].outputs.snapshot)
+      needs['pr-ci-reuse'].outputs.snapshot == needs['classify-changes'].outputs.snapshot) &&
+      !(github.event_name == 'push' &&
+        needs['post-merge-e2e-reuse'].result == 'success' &&
+        needs['post-merge-e2e-reuse'].outputs.verified == 'true' &&
+        needs['post-merge-e2e-reuse'].outputs.proof_version == '1' &&
+        needs['post-merge-e2e-reuse'].outputs.ref == github.ref &&
+        needs['post-merge-e2e-reuse'].outputs.before == github.event.before &&
+        needs['post-merge-e2e-reuse'].outputs.after == github.sha &&
+        needs['post-merge-e2e-reuse'].outputs.activity_id != '' &&
+        needs['post-merge-e2e-reuse'].outputs.pr != '' &&
+        needs['post-merge-e2e-reuse'].outputs.source_run != '' &&
+        needs['post-merge-e2e-reuse'].outputs.source_attempt != '' &&
+        needs['post-merge-e2e-reuse'].outputs.tree != '')
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - &identify_pr_tree
+        name: Определить Git tree проверяемого коммита PR
+        id: pr-checkout-tree
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          checkout="$(git rev-parse 'HEAD^{commit}')" || exit 0
+          tree="$(git rev-parse 'HEAD^{tree}')" || exit 0
+          [[ "$checkout" == "$GITHUB_SHA" && "$checkout" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          [[ "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ && "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 0
+          [[ "$PR_BASE" =~ ^[A-Za-z0-9._/-]+$ && "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          printf 'identity=%s %s %s %s %s %s\n' "$GITHUB_REPOSITORY_ID" "$PR_NUMBER" "$PR_BASE" "$PR_HEAD" "$checkout" "$tree" >> "$GITHUB_OUTPUT"
+
+      - name: PR backend tree v1 ${{ steps.pr-checkout-tree.outputs.identity }}
+        if: steps.pr-checkout-tree.outputs.identity != ''
+        shell: bash
+        run: ':'
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -798,7 +850,7 @@ jobs:
   frontend:
     name: Frontend · Build & Checks
     runs-on: ubuntu-latest
-    needs: [classify-changes, pr-ci-reuse]
+    needs: [classify-changes, pr-ci-reuse, post-merge-e2e-reuse]
     if: *run_full_checks
     defaults:
       run:
@@ -809,6 +861,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - *identify_pr_tree
+
+      - name: PR frontend tree v1 ${{ steps.pr-checkout-tree.outputs.identity }}
+        if: steps.pr-checkout-tree.outputs.identity != ''
+        shell: bash
+        run: ':'
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -848,6 +907,7 @@ jobs:
         (github.event_name == 'push' &&
          !(needs['post-merge-e2e-reuse'].result == 'success' &&
            needs['post-merge-e2e-reuse'].outputs.verified == 'true' &&
+           needs['post-merge-e2e-reuse'].outputs.proof_version == '1' &&
            needs['post-merge-e2e-reuse'].outputs.ref == github.ref &&
            needs['post-merge-e2e-reuse'].outputs.before == github.event.before &&
            needs['post-merge-e2e-reuse'].outputs.after == github.sha &&
@@ -1085,6 +1145,7 @@ jobs:
           REUSE_REASON: ${{ needs['pr-ci-reuse'].outputs.reason }}
           POST_MERGE_REUSE_RESULT: ${{ needs['post-merge-e2e-reuse'].result }}
           POST_MERGE_VERIFIED: ${{ needs['post-merge-e2e-reuse'].outputs.verified }}
+          POST_MERGE_PROOF_VERSION: ${{ needs['post-merge-e2e-reuse'].outputs.proof_version }}
           POST_MERGE_REF: ${{ needs['post-merge-e2e-reuse'].outputs.ref }}
           POST_MERGE_BEFORE: ${{ needs['post-merge-e2e-reuse'].outputs.before }}
           POST_MERGE_AFTER: ${{ needs['post-merge-e2e-reuse'].outputs.after }}
@@ -1094,7 +1155,9 @@ jobs:
           POST_MERGE_SOURCE_ATTEMPT: ${{ needs['post-merge-e2e-reuse'].outputs.source_attempt }}
           POST_MERGE_TREE: ${{ needs['post-merge-e2e-reuse'].outputs.tree }}
           POST_MERGE_REASON: ${{ needs['post-merge-e2e-reuse'].outputs.reason }}
+          PUSH_REF: ${{ github.event.ref }}
           PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
           DOCS_VALIDATION_RESULT: ${{ needs['docs-validation'].result }}
           BACKEND_RESULT: ${{ needs.backend.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
@@ -1165,28 +1228,43 @@ jobs:
               ;;
             full)
               [[ "$DOCS_VALIDATION_RESULT" == "skipped" ]]
-              [[ "$BACKEND_RESULT" == "success" ]]
-              [[ "$FRONTEND_RESULT" == "success" ]]
               case "$EVENT_NAME" in
                 pull_request)
-                  [[ "$PR_E2E_RESULT" == "success" ]]
-                  [[ "$PUSH_E2E_RESULT" == "skipped" ]]
+                  [[ "$BACKEND_RESULT" == "success" && "$FRONTEND_RESULT" == "success" ]]
+                  [[ "$PR_E2E_RESULT" == "success" && "$PUSH_E2E_RESULT" == "skipped" ]]
                   ;;
                 push)
                   [[ "$PR_E2E_RESULT" == "skipped" ]]
-                  if [[ "$PUSH_E2E_RESULT" != "success" ]]; then
-                    [[ "$PUSH_E2E_RESULT" == "skipped" &&
-                       "$POST_MERGE_REUSE_RESULT" == "success" && "$POST_MERGE_VERIFIED" == "true" &&
-                       "$POST_MERGE_REF" == "$GITHUB_REF" && "$POST_MERGE_BEFORE" == "$PUSH_BEFORE" &&
-                       "$POST_MERGE_AFTER" == "$GITHUB_SHA" && "$POST_MERGE_TREE" =~ ^[0-9a-f]{40}$ &&
-                       "$POST_MERGE_ACTIVITY_ID" =~ ^[1-9][0-9]*$ && "$POST_MERGE_PR" =~ ^[1-9][0-9]*$ &&
-                       "$POST_MERGE_SOURCE_RUN" =~ ^[1-9][0-9]*$ && "$POST_MERGE_SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
-                    echo "- Reused full E2E for PR #$POST_MERGE_PR, tree $POST_MERGE_TREE, activity $POST_MERGE_ACTIVITY_ID from [run $POST_MERGE_SOURCE_RUN, attempt $POST_MERGE_SOURCE_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$POST_MERGE_SOURCE_RUN/attempts/$POST_MERGE_SOURCE_ATTEMPT)" >> "$GITHUB_STEP_SUMMARY"
+                  if [[ "$BACKEND_RESULT" == "success" && "$FRONTEND_RESULT" == "success" &&
+                        "$PUSH_E2E_RESULT" == "success" ]]; then
+                    echo "- В полном CI прошли backend, frontend и E2E." >> "$GITHUB_STEP_SUMMARY"
+                  else
+                    if [[ "$BACKEND_RESULT" != "skipped" || "$FRONTEND_RESULT" != "skipped" ||
+                          "$PUSH_E2E_RESULT" != "skipped" ]]; then
+                      echo "Для push все три проверки должны пройти или быть пропущены по подтверждённому доказательству." >&2
+                      exit 1
+                    fi
+                    if [[ "$POST_MERGE_REUSE_RESULT" != "success" || "$POST_MERGE_VERIFIED" != "true" ||
+                          "$POST_MERGE_PROOF_VERSION" != "1" || "$POST_MERGE_REF" != "$PUSH_REF" ||
+                          "$POST_MERGE_REF" != "$GITHUB_REF" || "$POST_MERGE_BEFORE" != "$PUSH_BEFORE" ||
+                          "$POST_MERGE_AFTER" != "$PUSH_AFTER" || "$POST_MERGE_AFTER" != "$GITHUB_SHA" ||
+                          ! "$POST_MERGE_BEFORE" =~ ^[0-9a-f]{40}$ || ! "$POST_MERGE_AFTER" =~ ^[0-9a-f]{40}$ ||
+                          ! "$POST_MERGE_TREE" =~ ^[0-9a-f]{40}$ ||
+                          ! "$POST_MERGE_ACTIVITY_ID" =~ ^[1-9][0-9]*$ || ! "$POST_MERGE_PR" =~ ^[1-9][0-9]*$ ||
+                          ! "$POST_MERGE_SOURCE_RUN" =~ ^[1-9][0-9]*$ || ! "$POST_MERGE_SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+                      echo "Для пропуска проверок требуется полное доказательство для этого push." >&2
+                      exit 1
+                    fi
+                    {
+                      echo "- Переиспользованы результаты backend, frontend и E2E из [запуска $POST_MERGE_SOURCE_RUN, попытки $POST_MERGE_SOURCE_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$POST_MERGE_SOURCE_RUN/attempts/$POST_MERGE_SOURCE_ATTEMPT)."
+                      echo "- Переход push по ref \`$POST_MERGE_REF\`, before \`$POST_MERGE_BEFORE\`, after \`$POST_MERGE_AFTER\`."
+                      echo "- Запись Repository Activity \`$POST_MERGE_ACTIVITY_ID\` подтверждает слияние PR #$POST_MERGE_PR на Git tree \`$POST_MERGE_TREE\`."
+                    } >> "$GITHUB_STEP_SUMMARY"
                   fi
                   ;;
                 workflow_dispatch)
-                  [[ "$PR_E2E_RESULT" == "skipped" ]]
-                  [[ "$PUSH_E2E_RESULT" == "success" ]]
+                  [[ "$BACKEND_RESULT" == "success" && "$FRONTEND_RESULT" == "success" ]]
+                  [[ "$PR_E2E_RESULT" == "skipped" && "$PUSH_E2E_RESULT" == "success" ]]
                   ;;
                 *)
                   echo "Неподдерживаемое событие CI: $EVENT_NAME" >&2
