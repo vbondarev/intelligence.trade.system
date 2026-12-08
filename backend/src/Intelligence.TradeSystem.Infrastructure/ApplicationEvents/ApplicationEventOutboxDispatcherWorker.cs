@@ -182,6 +182,9 @@ public sealed class ApplicationEventOutboxDispatcherWorker(
         using var timeout = new CancellationTokenSource(deadline, timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         var startedAt = timeProvider.GetTimestamp();
+        if (string.IsNullOrWhiteSpace(claim.EventType) || string.IsNullOrWhiteSpace(claim.Payload))
+            return OutboxFailureCategory.ContractInvalid;
+
         IApplicationEvent applicationEvent;
         try
         {

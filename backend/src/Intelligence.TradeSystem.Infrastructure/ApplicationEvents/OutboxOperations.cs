@@ -140,6 +140,9 @@ public sealed class OutboxOperations(TradeSystemDbContext db, IServiceProvider s
     private async Task<bool> CanRecoverAsync(
         OutboxMessageEntity message, Guid expectedUserId, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(message.EventType) || string.IsNullOrWhiteSpace(message.Payload))
+            return false;
+
         IApplicationEvent applicationEvent;
         try
         {

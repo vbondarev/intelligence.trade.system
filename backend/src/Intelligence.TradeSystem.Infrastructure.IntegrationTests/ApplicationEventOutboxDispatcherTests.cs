@@ -365,6 +365,29 @@ public sealed class ApplicationEventOutboxDispatcherTests
         }
     }
 
+    [Fact]
+    public async Task Worker_recovers_from_claim_failure_without_spending_an_attempt()
+    {
+        var store = new InMemoryOutboxStore(failFirstClaim: true);
+        var claim = CreateClaim(CreateOpenedEvent());
+        store.Ready.Enqueue(claim);
+        using var fixture = CreateDispatcher(store, new RecordingOpenedHandler([]));
+
+        await fixture.Worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await store.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await fixture.Worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.Equal(1, store.ClaimFailures);
+        Assert.Equal(claim.EventId, Assert.Single(store.Processed).EventId);
+        Assert.Empty(store.Retries);
+    }
+
     private static DispatcherFixture CreateDispatcher(
         InMemoryOutboxStore store,
         IApplicationEventHandler<PositionOpenedEventV1>? handler = null,
@@ -640,8 +663,12 @@ public sealed class ApplicationEventOutboxDispatcherTests
         }
     }
 
-    private sealed class InMemoryOutboxStore : IOutboxMessageStore
+    private sealed class InMemoryOutboxStore(bool failFirstClaim = false) : IOutboxMessageStore
     {
+        private int failFirstClaimPending = failFirstClaim ? 1 : 0;
+
+        public int ClaimFailures { get; private set; }
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<OutboxMessageClaim> Processed { get; } = new();
         public ConcurrentQueue<OutboxFailureCategory> Retries { get; } = new();
         public bool MarkProcessedResult { get; set; } = true;
@@ -653,6 +680,12 @@ public sealed class ApplicationEventOutboxDispatcherTests
         public Task<IReadOnlyList<OutboxMessageClaim>> ClaimAsync(int batchSize, string claimedBy,
             TimeSpan claimDuration, CancellationToken cancellationToken = default)
         {
+            if (Interlocked.Exchange(ref failFirstClaimPending, 0) == 1)
+            {
+                ClaimFailures++;
+                throw new InvalidOperationException("Сбой при подборе.");
+            }
+
             var claims = new List<OutboxMessageClaim>();
             while (claims.Count < batchSize && Ready.TryDequeue(out var claim))
                 claims.Add(claim);
@@ -672,6 +705,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
             }
             if (MarkProcessedResult)
                 Processed.Enqueue(claim);
+            Finished.TrySetResult();
             if (LoseCommitResponse)
                 throw new InvalidOperationException("Подтверждение записи потеряно.");
             return Task.FromResult(MarkProcessedResult

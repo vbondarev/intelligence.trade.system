@@ -470,6 +470,166 @@ public sealed class ApplicationEventOutboxPostgreSqlTests(PostgreSqlFixture fixt
         Assert.False(await db.PositionEvaluationSignals.AnyAsync(row => row.PositionId == position));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Persisted_blank_type_spends_budget_and_cannot_be_requeued(string eventType)
+    {
+        var owner = Guid.NewGuid();
+        var account = Guid.NewGuid();
+        var applicationEvent = new ExchangeAccountUpdatedEventV1(Guid.NewGuid(), CreatedAt, owner, account);
+        await ResetAndWriteAsync(applicationEvent);
+        await using var db = fixture.CreateContext();
+        await db.OutboxMessages.ExecuteUpdateAsync(setters => setters.SetProperty(row => row.EventType, eventType));
+        await using var provider = CreateProductionRegistrations().BuildServiceProvider();
+        var worker = CreateWorker(provider, budget: 2);
+        await worker.DispatchOneAsync(await ClaimOneAsync(), CancellationToken.None);
+        await SetDueAsync(applicationEvent.EventId);
+        await worker.DispatchOneAsync(await ClaimOneAsync(), CancellationToken.None);
+
+        var row = await db.OutboxMessages.AsNoTracking().SingleAsync();
+        Assert.Equal(2, row.AttemptCount);
+        Assert.Equal(OutboxFailureCategory.ContractInvalid, row.LastFailureCategory);
+        Assert.NotNull(row.TerminalFailedAt);
+        Assert.Empty(await new ApplicationEventOutbox(db).ClaimAsync(10, "restarted", Lease));
+        Assert.Equal(OutboxRecoveryResult.UnverifiedEvent,
+            await new OutboxOperations(db, provider).RequeueAsync(
+                applicationEvent.EventId, owner, 0, Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Stopping_worker_leaves_lease_recoverable_without_spending_the_budget()
+    {
+        var applicationEvent = new ExchangeAccountUpdatedEventV1(Guid.NewGuid(), CreatedAt, Guid.NewGuid(), Guid.NewGuid());
+        await ResetAndWriteAsync(applicationEvent);
+        await using var db = fixture.CreateContext();
+        var original = await db.OutboxMessages.AsNoTracking().SingleAsync();
+        var handler = new WaitForHostStop();
+        var registrations = new ServiceCollection();
+        registrations.AddDbContext<TradeSystemDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
+        registrations.AddScoped<IOutboxMessageStore, ApplicationEventOutbox>();
+        registrations.AddSingleton<IApplicationEventHandler<ExchangeAccountUpdatedEventV1>>(handler);
+        await using var provider = registrations.BuildServiceProvider();
+        using var worker = CreateWorker(provider);
+
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        var stopped = await db.OutboxMessages.AsNoTracking().SingleAsync();
+        Assert.Equal(0, stopped.AttemptCount);
+        Assert.Equal(original.NextAttemptAt, stopped.NextAttemptAt);
+        Assert.NotNull(stopped.ClaimToken);
+        Assert.Null(stopped.ProcessedAt);
+        Assert.Null(stopped.TerminalFailedAt);
+        await ExpireAsync(applicationEvent.EventId);
+        var reclaimed = await ClaimOneAsync("restart");
+        Assert.Equal(applicationEvent.EventId, reclaimed.EventId);
+        Assert.Equal(0, reclaimed.AttemptCount);
+        Assert.NotEqual(stopped.ClaimToken, reclaimed.ClaimToken);
+        Assert.Equal(OutboxDeliveryOutcome.Processed, await FinishAsync(reclaimed, null));
+    }
+
+    [Theory]
+    [InlineData("payload", OutboxRecoveryResult.UnverifiedEvent)]
+    [InlineData("schema", OutboxRecoveryResult.UnverifiedEvent)]
+    [InlineData("generation", OutboxRecoveryResult.StateChanged)]
+    public async Task Recovery_rechecks_the_metadata_written_by_a_concurrent_holder_of_the_row_lock(
+        string changedField, OutboxRecoveryResult outcome)
+    {
+        var owner = Guid.NewGuid();
+        var account = Guid.NewGuid();
+        var applicationEvent = new ExchangeAccountUpdatedEventV1(Guid.NewGuid(), CreatedAt, owner, account);
+        await ResetAndWriteAsync(applicationEvent);
+        await using var editor = fixture.CreateContext();
+        await SeedScopeAsync(editor, owner, account, Guid.NewGuid());
+        Assert.Equal(OutboxDeliveryOutcome.TerminalFailure,
+            await FinishAsync(await ClaimOneAsync(), OutboxFailureCategory.HandlerFailed, 1));
+
+        await using var lockTransaction = await editor.Database.BeginTransactionAsync();
+        var locked = Assert.IsType<Persistence.Entities.OutboxMessageEntity>(
+            await ApplicationEventOutbox.LockMessageAsync(editor, applicationEvent.EventId, CancellationToken.None));
+        await using var reader = fixture.CreateContext();
+        await using var handlers = CreateHandlers();
+        var pending = new OutboxOperations(reader, handlers).RequeueAsync(
+            applicationEvent.EventId, owner, 0, Guid.NewGuid(), CancellationToken.None);
+
+        switch (changedField)
+        {
+            case "payload":
+                locked.Payload = ApplicationEventSerializer.Serialize(applicationEvent with { EventId = Guid.NewGuid() }).Payload;
+                break;
+            case "schema":
+                locked.SchemaVersion = 99;
+                break;
+            case "generation":
+                locked.DeliveryGeneration = 1;
+                break;
+        }
+
+        await editor.SaveChangesAsync();
+        await editor.Database.ExecuteSqlRawAsync("SELECT pg_sleep(0.15)");
+        Assert.False(pending.IsCompleted);
+        await lockTransaction.CommitAsync();
+
+        Assert.Equal(outcome, await pending.WaitAsync(TimeSpan.FromSeconds(10)));
+        var persisted = await reader.OutboxMessages.AsNoTracking().SingleAsync();
+        Assert.NotNull(persisted.TerminalFailedAt);
+        Assert.Equal(1, persisted.AttemptCount);
+        Assert.Empty(await reader.OutboxRecoveries.AsNoTracking().ToListAsync());
+    }
+
+    [Fact]
+    public async Task Concurrent_reuse_of_a_uuid_for_different_events_does_not_modify_the_second_event()
+    {
+        var owner = Guid.NewGuid();
+        var account = Guid.NewGuid();
+        var first = new ExchangeAccountUpdatedEventV1(Guid.NewGuid(), CreatedAt, owner, account);
+        var second = first with { EventId = Guid.NewGuid() };
+        await ResetAndWriteAsync(first, second);
+        await using var check = fixture.CreateContext();
+        await SeedScopeAsync(check, owner, account, Guid.NewGuid());
+        for (var index = 0; index < 2; index++)
+            Assert.Equal(OutboxDeliveryOutcome.TerminalFailure,
+                await FinishAsync(await ClaimOneAsync(), OutboxFailureCategory.HandlerFailed, 1));
+
+        await using var left = fixture.CreateContext();
+        await using var right = fixture.CreateContext();
+        await using var handlers = CreateHandlers();
+        var operationId = Guid.NewGuid();
+        var results = await Task.WhenAll(
+            new OutboxOperations(left, handlers)
+                .RequeueAsync(first.EventId, owner, 0, operationId, CancellationToken.None),
+            new OutboxOperations(right, handlers)
+                .RequeueAsync(second.EventId, owner, 0, operationId, CancellationToken.None));
+        Assert.Contains(OutboxRecoveryResult.Requeued, results);
+        Assert.Contains(OutboxRecoveryResult.OperationConflict, results);
+
+        var reopened = Assert.Single(await check.OutboxMessages.AsNoTracking().Where(row => row.DeliveryGeneration == 1).ToListAsync());
+        var retained = Assert.Single(await check.OutboxMessages.AsNoTracking().Where(row => row.DeliveryGeneration == 0).ToListAsync());
+        var recorded = Assert.Single(await check.OutboxRecoveries.AsNoTracking().ToListAsync());
+        Assert.Equal(reopened.EventId, recorded.EventId);
+        Assert.NotNull(retained.TerminalFailedAt);
+        Assert.Equal(1, retained.AttemptCount);
+    }
+
+    private sealed class WaitForHostStop : IApplicationEventHandler<ExchangeAccountUpdatedEventV1>
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task HandleAsync(ExchangeAccountUpdatedEventV1 applicationEvent, CancellationToken cancellationToken)
+        {
+            Started.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+    }
+
     private ServiceCollection CreateProductionRegistrations()
     {
         var config = new ConfigurationBuilder()
