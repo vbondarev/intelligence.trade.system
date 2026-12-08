@@ -354,7 +354,7 @@ jobs:
       tree: ${{ steps.lookup.outputs.tree }}
       reason: ${{ steps.lookup.outputs.reason }}
     steps:
-      - name: Find equivalent PR checks for the current push
+      - name: Найти подходящую попытку CI в PR для текущего push
         id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
@@ -563,7 +563,7 @@ jobs:
                           verified_checkouts.add(sha)
                       else:
                           return run["id"], attempt
-              raise NoProof("no successful PR attempt with backend, frontend and E2E on the pushed tree")
+              raise NoProof("Нет успешной попытки CI в PR с backend, frontend и E2E на итоговом дереве")
 
           def find_proof():
               event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -580,7 +580,7 @@ jobs:
                   or not is_positive_int(repo_id) or not is_positive_int(run_id)
                   or not is_sha(before) or not is_sha(after) or before == after
                   or any(event[field] is not False for field in ("created", "deleted", "forced"))):
-                  raise NoProof("push is not eligible for full CI reuse")
+                  raise NoProof("Для этого push нельзя переиспользовать результаты CI")
 
               api = Api(repo, repo_id)
               current_run = api.get(f"actions/runs/{run_id}")
@@ -607,7 +607,7 @@ jobs:
 
           try:
               proof = find_proof()
-              reason = "verified backend, frontend, E2E and ci-gate in one PR attempt on the pushed tree"
+              reason = "Backend, frontend, E2E и ci-gate прошли в одной попытке CI в PR на итоговом дереве"
           except NoProof as error:
               proof = {}
               reason = str(error)
@@ -770,7 +770,7 @@ jobs:
           persist-credentials: false
 
       - &identify_pr_tree
-        name: Identify the PR checkout tree
+        name: Определить Git tree проверяемого коммита PR
         id: pr-checkout-tree
         if: github.event_name == 'pull_request'
         shell: bash
@@ -1237,11 +1237,11 @@ jobs:
                   [[ "$PR_E2E_RESULT" == "skipped" ]]
                   if [[ "$BACKEND_RESULT" == "success" && "$FRONTEND_RESULT" == "success" &&
                         "$PUSH_E2E_RESULT" == "success" ]]; then
-                    echo "- Full CI: backend, frontend and E2E ran." >> "$GITHUB_STEP_SUMMARY"
+                    echo "- В полном CI прошли backend, frontend и E2E." >> "$GITHUB_STEP_SUMMARY"
                   else
                     if [[ "$BACKEND_RESULT" != "skipped" || "$FRONTEND_RESULT" != "skipped" ||
                           "$PUSH_E2E_RESULT" != "skipped" ]]; then
-                      echo "Push must pass all heavy checks or skip all three with verified proof." >&2
+                      echo "Для push все три проверки должны пройти или быть пропущены по подтверждённому доказательству." >&2
                       exit 1
                     fi
                     if [[ "$POST_MERGE_REUSE_RESULT" != "success" || "$POST_MERGE_VERIFIED" != "true" ||
@@ -1252,13 +1252,13 @@ jobs:
                           ! "$POST_MERGE_TREE" =~ ^[0-9a-f]{40}$ ||
                           ! "$POST_MERGE_ACTIVITY_ID" =~ ^[1-9][0-9]*$ || ! "$POST_MERGE_PR" =~ ^[1-9][0-9]*$ ||
                           ! "$POST_MERGE_SOURCE_RUN" =~ ^[1-9][0-9]*$ || ! "$POST_MERGE_SOURCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
-                      echo "Skipped push checks require complete proof for this push." >&2
+                      echo "Для пропуска проверок требуется полное доказательство для этого push." >&2
                       exit 1
                     fi
                     {
-                      echo "- Reused backend, frontend and E2E from [run $POST_MERGE_SOURCE_RUN, attempt $POST_MERGE_SOURCE_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$POST_MERGE_SOURCE_RUN/attempts/$POST_MERGE_SOURCE_ATTEMPT)."
-                      echo "- Push transition: \`$POST_MERGE_REF\` before \`$POST_MERGE_BEFORE\` after \`$POST_MERGE_AFTER\`."
-                      echo "- Repository Activity \`$POST_MERGE_ACTIVITY_ID\` confirmed a PR merge for PR #$POST_MERGE_PR on Git tree \`$POST_MERGE_TREE\`."
+                      echo "- Переиспользованы результаты backend, frontend и E2E из [запуска $POST_MERGE_SOURCE_RUN, попытки $POST_MERGE_SOURCE_ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$POST_MERGE_SOURCE_RUN/attempts/$POST_MERGE_SOURCE_ATTEMPT)."
+                      echo "- Переход push по ref \`$POST_MERGE_REF\`, before \`$POST_MERGE_BEFORE\`, after \`$POST_MERGE_AFTER\`."
+                      echo "- Запись Repository Activity \`$POST_MERGE_ACTIVITY_ID\` подтверждает слияние PR #$POST_MERGE_PR на Git tree \`$POST_MERGE_TREE\`."
                     } >> "$GITHUB_STEP_SUMMARY"
                   fi
                   ;;

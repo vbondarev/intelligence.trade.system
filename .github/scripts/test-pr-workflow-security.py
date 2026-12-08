@@ -644,7 +644,7 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             return response
 
         with patch("time.sleep"):
-            stdout = self._run_inline_python("Find equivalent PR checks for the current push", env, event, api)
+            stdout = self._run_inline_python("Найти подходящую попытку CI в PR для текущего push", env, event, api)
         return dict(line.split("=", 1) for line in stdout.splitlines()), calls, nonces
 
     def test_post_merge_lookup_requires_the_exact_pr_tree_and_attempt(self) -> None:
@@ -657,7 +657,7 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                     "verified": "true", "proof_version": "1", "ref": "refs/heads/develop", "before": "a" * 40,
                     "after": "b" * 40, "activity_id": "321", "pr": "30", "source_run": "800",
                     "source_attempt": attempt, "tree": "e" * 40,
-                    "reason": "verified backend, frontend, E2E and ci-gate in one PR attempt on the pushed tree",
+                    "reason": "Backend, frontend, E2E и ci-gate прошли в одной попытке CI в PR на итоговом дереве",
                 })
                 self.assertEqual(calls.count("ruleset"), 2)
                 self.assertEqual(len(nonces), 4)
@@ -682,6 +682,10 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                 actual, _, _ = self._lookup_fixture(variant)
                 self.assertEqual(set(actual), {"reason"})
                 self.assertTrue(actual["reason"])
+                if variant == "e2e-only":
+                    self.assertEqual(actual["reason"], "Нет успешной попытки CI в PR с backend, frontend и E2E на итоговом дереве")
+                elif variant == "unsupported":
+                    self.assertEqual(actual["reason"], "Для этого push нельзя переиспользовать результаты CI")
 
     def test_post_merge_lookup_falls_back_on_forbidden_at_every_endpoint(self) -> None:
         for endpoint in ("current-run", "ruleset", "branch-rules", "activity", "associated-pr",
@@ -760,17 +764,24 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 environment = {**os.environ, **baseline, **changes, "GITHUB_STEP_SUMMARY": "summary"}
                 result = subprocess.run([bash, "-c", script], cwd=directory, env=environment,
-                                        capture_output=True, text=True, check=False, timeout=5)
+                                        capture_output=True, text=True, encoding="utf-8", check=False, timeout=5)
                 self.assertEqual(result.returncode == 0, success, result.stderr)
+                if name == "e2e-skipped-with-proof":
+                    self.assertIn(
+                        "Для push все три проверки должны пройти или быть пропущены по подтверждённому доказательству.",
+                        result.stderr,
+                    )
+                elif name == "e2e-only-proof":
+                    self.assertIn("Для пропуска проверок требуется полное доказательство для этого push.", result.stderr)
                 summary = Path(directory, "summary").read_text(encoding="utf-8")
-                self.assertEqual("Reused backend, frontend and E2E" in summary, name == "proof")
+                self.assertEqual("Переиспользованы результаты backend, frontend и E2E" in summary, name == "proof")
                 if name == "proof":
-                    self.assertIn(f"Push transition: `{ref}` before `{before}` after `{after}`", summary)
-                    self.assertIn(f"Repository Activity `321` confirmed a PR merge for PR #30 on Git tree `{tree}`", summary)
+                    self.assertIn(f"Переход push по ref `{ref}`, before `{before}`, after `{after}`", summary)
+                    self.assertIn(f"Запись Repository Activity `321` подтверждает слияние PR #30 на Git tree `{tree}`", summary)
                     self.assertIn("https://github.com/owner/repo/actions/runs/800/attempts/2", summary)
                 elif name == "normal":
                     self.assertIn("repository activity is not a PR merge", summary)
-                    self.assertIn("Full CI: backend, frontend and E2E ran.", summary)
+                    self.assertIn("В полном CI прошли backend, frontend и E2E.", summary)
 
 
 if __name__ == "__main__":
