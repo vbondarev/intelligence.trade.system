@@ -35,6 +35,11 @@ public sealed class ApplicationEventOutboxDispatcherOptionsValidator
                 "ApplicationEventOutboxDispatcher:MaxConcurrency must be greater than zero.");
         }
 
+        if (options.MaxDeliveryAttempts <= 0)
+        {
+            failures.Add("ApplicationEventOutboxDispatcher:MaxDeliveryAttempts должен быть больше нуля.");
+        }
+
         if (options.ClaimDuration <= TimeSpan.Zero)
         {
             failures.Add(

@@ -61,6 +61,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
     private const string PositionEvaluationSignalsMigration = "20261207150541_AddPositionEvaluationSignals";
     private const string PositionAssessmentComparisonsMigration = "20261207194628_AddPositionAssessmentComparisons";
     private const string PositionMonitoringMigration = "20261207221316_AddPositionMonitoring";
+    private const string ApplicationEventOutboxResilienceMigration = "20261208022753_AddApplicationEventOutboxResilience";
 
     [Fact]
     public async Task Monitoring_migration_preserves_existing_comparison_without_publishing_history()
@@ -176,6 +177,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         Assert.Contains(PositionEvaluationSignalsMigration, appliedMigrations);
         Assert.Contains(PositionAssessmentComparisonsMigration, appliedMigrations);
         Assert.Contains(PositionMonitoringMigration, appliedMigrations);
+        Assert.Contains(ApplicationEventOutboxResilienceMigration, appliedMigrations);
         Assert.True(await IndexExistsAsync(dbContext, "ix_assessment_comparisons_monitoring"));
         Assert.True(await IndexExistsAsync(dbContext, "ix_position_evaluation_signals_requested"));
         Assert.True(await IndexExistsAsync(dbContext, "ix_position_evaluation_portfolio_work_due"));
@@ -289,6 +291,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.False(await IndexExistsAsync(dbContext, "ix_positions_list_order"));
@@ -314,6 +317,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         await AssertPositionListIndexesAsync(dbContext);
@@ -342,6 +346,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.False(await IndexExistsAsync(
@@ -365,6 +370,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         var definition = await ReadIndexDefinitionAsync(
@@ -402,7 +408,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(DisplayNameMigration);
 
         Assert.Equal(
-            [SettlementAssetMigration, RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [SettlementAssetMigration, RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         var rows = await dbContext.Database.SqlQueryRaw<DisplayNameRow>(
                 """
@@ -463,7 +469,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(SettlementAssetMigration);
 
         Assert.Equal(
-            [RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         var positions = await dbContext.Database.SqlQueryRaw<SettlementAssetRow>(
                 """
@@ -543,7 +549,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
 
         Assert.Contains("Невозможно заполнить positions.settlement_asset", exception.Message, StringComparison.Ordinal);
         Assert.Equal(
-            [SettlementAssetMigration, RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [SettlementAssetMigration, RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.False(await ColumnExistsAsync(dbContext, "positions", "settlement_asset"));
         Assert.Equal(
@@ -573,7 +579,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(RealtimeObservationMigration);
 
         Assert.Equal(
-            [RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         foreach (var table in tables)
         {
@@ -623,7 +629,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(RecoveryRequestEpochMigration);
 
         Assert.Equal(
-            [RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.True(await ColumnExistsAsync(dbContext, "exchange_realtime_observations", "recovery_request_epoch"));
         Assert.False(await TableExistsAsync(dbContext, "exchange_rest_ordering_intervals"));
@@ -641,7 +647,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(RestOrderingIntervalsMigration);
 
         Assert.Equal(
-            [WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.True(await TableExistsAsync(dbContext, "exchange_rest_ordering_intervals"));
         Assert.False(await TableExistsAsync(dbContext, "exchange_wallet_observation_cursors"));
@@ -655,7 +661,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(LatestClosedPositionSlotMigration);
 
         Assert.Equal(
-            [DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.False(dbContext.Database.HasPendingModelChanges());
         Assert.True(await TableExistsAsync(dbContext, "exchange_wallet_observation_cursors"));
@@ -690,7 +696,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
         await dbContext.Database.MigrateAsync(SettlementAssetMigration);
 
         Assert.Equal(
-            [RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration],
+            [RealtimeObservationMigration, RecoveryRequestEpochMigration, RestOrderingIntervalsMigration, WalletObservationCursorsMigration, DirectAppliedPositionMigration, LatestClosedPositionSlotMigration, DisplayEntryPriceMigration, PositionEvaluationSchedulesMigration, PositionEvaluationSignalsMigration, PositionAssessmentComparisonsMigration, PositionMonitoringMigration, ApplicationEventOutboxResilienceMigration],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         foreach (var table in tables)
         {
@@ -895,6 +901,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.True(
@@ -936,6 +943,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
                 PositionEvaluationSignalsMigration,
                 PositionAssessmentComparisonsMigration,
                 PositionMonitoringMigration,
+                ApplicationEventOutboxResilienceMigration,
             ],
             (await dbContext.Database.GetPendingMigrationsAsync()).ToArray());
         Assert.False(await IndexExistsAsync(

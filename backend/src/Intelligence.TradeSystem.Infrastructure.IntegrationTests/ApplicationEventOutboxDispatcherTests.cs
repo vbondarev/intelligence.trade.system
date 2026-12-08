@@ -16,7 +16,7 @@ namespace Intelligence.TradeSystem.Infrastructure.IntegrationTests;
 
 public sealed class ApplicationEventOutboxDispatcherTests
 {
-    private static readonly int[] ExpectedSequence = [1, 2];
+
 
     [Fact]
     public void Dispatcher_is_enabled_by_default_and_instance_id_is_bounded()
@@ -69,6 +69,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 PollingInterval = TimeSpan.Zero,
                 BatchSize = 0,
                 MaxConcurrency = 0,
+                MaxDeliveryAttempts = 0,
                 ClaimDuration = TimeSpan.Zero,
                 RetryBaseDelay = TimeSpan.Zero,
             });
@@ -78,6 +79,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 "ApplicationEventOutboxDispatcher:PollingInterval must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:BatchSize must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:MaxConcurrency must be greater than zero.",
+                "ApplicationEventOutboxDispatcher:MaxDeliveryAttempts должен быть больше нуля.",
                 "ApplicationEventOutboxDispatcher:ClaimDuration must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:RetryBaseDelay must be greater than zero.",
             ]).FailureMessage,
@@ -118,7 +120,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
         var applicationEvent = CreateOpenedEvent();
         var claim = CreateClaim(applicationEvent);
 
-        await fixture.Worker.DispatchBatchAsync([claim], CancellationToken.None);
+        await fixture.Worker.DispatchOneAsync(claim, CancellationToken.None);
 
         Assert.Single(received);
         Assert.Equal(applicationEvent.EventId, received[0].EventId);
@@ -135,8 +137,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
             store,
             new RecordingOpenedHandler([], throwOnHandle: true));
 
-        await fixture.Worker.DispatchBatchAsync(
-            [CreateClaim(CreateOpenedEvent())],
+        await fixture.Worker.DispatchOneAsync(CreateClaim(CreateOpenedEvent()),
             CancellationToken.None);
 
         Assert.Empty(store.Processed);
@@ -149,8 +150,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
         var store = new InMemoryOutboxStore();
         using var fixture = CreateDispatcher(store);
 
-        await fixture.Worker.DispatchBatchAsync(
-            [CreateClaim(CreateOpenedEvent())],
+        await fixture.Worker.DispatchOneAsync(CreateClaim(CreateOpenedEvent()),
             CancellationToken.None);
 
         Assert.Empty(store.Processed);
@@ -174,7 +174,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
             schemaVersion,
             payload);
 
-        await fixture.Worker.DispatchBatchAsync([claim], CancellationToken.None);
+        await fixture.Worker.DispatchOneAsync(claim, CancellationToken.None);
 
         Assert.Empty(store.Processed);
         Assert.Single(store.Retries);
@@ -189,32 +189,12 @@ public sealed class ApplicationEventOutboxDispatcherTests
             store,
             new RecordingOpenedHandler(received));
 
-        await fixture.Worker.DispatchBatchAsync(
-            [CreateClaim(CreateOpenedEvent())],
+        await fixture.Worker.DispatchOneAsync(CreateClaim(CreateOpenedEvent()),
             CancellationToken.None);
 
         Assert.Single(received);
         Assert.Empty(store.Processed);
         Assert.Empty(store.Retries);
-    }
-
-    [Fact]
-    public async Task Same_position_events_are_handled_in_sequence_order()
-    {
-        var store = new InMemoryOutboxStore();
-        var received = new List<int>();
-        using var fixture = CreateDispatcher(
-            store,
-            changedHandler: new RecordingChangedHandler(received));
-        var first = CreateChangedEvent(Guid.NewGuid(), 1);
-        var second = CreateChangedEvent(first.PositionId, 2);
-
-        await fixture.Worker.DispatchBatchAsync(
-            [CreateClaim(second), CreateClaim(first)],
-            CancellationToken.None);
-
-        Assert.Equal(ExpectedSequence, received);
-        Assert.Equal(2, store.Processed.Count);
     }
 
     [Fact]
@@ -263,18 +243,13 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 Guid.NewGuid(), Guid.NewGuid(), [new("funding", new("neutral"), new("positiveExtreme"))]),
         ];
 
-        await fixture.Worker.DispatchBatchAsync(
-            events
-                .Select(applicationEvent =>
-                {
-                    var serialized = ApplicationEventSerializer.Serialize(applicationEvent);
-                    return CreateClaim(ApplicationEventSerializer.Deserialize(
-                        serialized.EventType,
-                        serialized.SchemaVersion,
-                        serialized.Payload));
-                })
-                .ToArray(),
-            CancellationToken.None);
+        foreach (var applicationEvent in events)
+        {
+            var serialized = ApplicationEventSerializer.Serialize(applicationEvent);
+            var roundTripped = ApplicationEventSerializer.Deserialize(
+                serialized.EventType, serialized.SchemaVersion, serialized.Payload);
+            await fixture.Worker.DispatchOneAsync(CreateClaim(roundTripped), CancellationToken.None);
+        }
 
         Assert.Single(openedEvents);
         Assert.Single(changedEvents);
@@ -287,6 +262,132 @@ public sealed class ApplicationEventOutboxDispatcherTests
         Assert.Equal(events.Select(item => item.EventId).Order(), store.Processed.Select(item => item.EventId).Order());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Lost_commit_response_reads_outcome_without_writing_retry(bool committed)
+    {
+        var store = new InMemoryOutboxStore { LoseCommitResponse = true, MarkProcessedResult = committed };
+        var recipients = new List<PositionOpenedEventV1>();
+        using var fixture = CreateDispatcher(store, new RecordingOpenedHandler(recipients));
+        var claim = CreateClaim(CreateOpenedEvent());
+
+        await fixture.Worker.DispatchOneAsync(claim, CancellationToken.None);
+
+        Assert.True(store.ReadPersistedResult);
+        Assert.Empty(store.Retries);
+        Assert.Equal(claim.EventId, Assert.Single(recipients).EventId);
+        Assert.Equal(committed, !store.Processed.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Handler_deadline_is_a_confirmed_failure()
+    {
+        var store = new InMemoryOutboxStore();
+        var clock = new DeadlineClock();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new CallbackOpenedHandler((_, token) =>
+        {
+            entered.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        });
+        using var fixture = CreateDispatcher(store, handler, clock: clock);
+
+        var dispatch = fixture.Worker.DispatchOneAsync(CreateClaim(CreateOpenedEvent()), CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Expire();
+        await dispatch.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(OutboxFailureCategory.HandlerTimeout, Assert.Single(store.Retries));
+        Assert.Empty(store.Processed);
+    }
+
+    [Fact]
+    public async Task Slow_handler_does_not_prevent_claiming_new_work_with_a_free_slot()
+    {
+        var store = new InMemoryOutboxStore();
+        var slow = CreateOpenedEvent();
+        var healthy = CreateOpenedEvent();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var healthyCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new CallbackOpenedHandler((value, token) =>
+        {
+            if (value.EventId == slow.EventId)
+            {
+                entered.TrySetResult();
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+
+            healthyCalled.TrySetResult();
+            return Task.CompletedTask;
+        });
+        using var fixture = CreateDispatcher(store, handler);
+        store.Ready.Enqueue(CreateClaim(slow));
+        await fixture.Worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            store.Ready.Enqueue(CreateClaim(healthy));
+            await healthyCalled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            await fixture.Worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private sealed class CallbackOpenedHandler(
+        Func<PositionOpenedEventV1, CancellationToken, Task> handle) : IApplicationEventHandler<PositionOpenedEventV1>
+    {
+        public Task HandleAsync(PositionOpenedEventV1 applicationEvent, CancellationToken cancellationToken = default) =>
+            handle(applicationEvent, cancellationToken);
+    }
+
+    private sealed class DeadlineClock : TimeProvider
+    {
+        private ManualTimer? timer;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var created = new ManualTimer(callback, state);
+            timer = created;
+            return created;
+        }
+
+        public void Expire() => timer!.Fire();
+
+        private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
+        {
+            public void Fire() => callback(state);
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Worker_recovers_from_claim_failure_without_spending_an_attempt()
+    {
+        var store = new InMemoryOutboxStore(failFirstClaim: true);
+        var claim = CreateClaim(CreateOpenedEvent());
+        store.Ready.Enqueue(claim);
+        using var fixture = CreateDispatcher(store, new RecordingOpenedHandler([]));
+
+        await fixture.Worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await store.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await fixture.Worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.Equal(1, store.ClaimFailures);
+        Assert.Equal(claim.EventId, Assert.Single(store.Processed).EventId);
+        Assert.Empty(store.Retries);
+    }
+
     private static DispatcherFixture CreateDispatcher(
         InMemoryOutboxStore store,
         IApplicationEventHandler<PositionOpenedEventV1>? handler = null,
@@ -296,7 +397,8 @@ public sealed class ApplicationEventOutboxDispatcherTests
         IApplicationEventHandler<ExchangeAccountUpdatedEventV1>? accountHandler = null,
         IApplicationEventHandler<PortfolioUpdatedEventV1>? portfolioHandler = null,
         IApplicationEventHandler<PositionEvaluationUpdatedEventV1>? evaluationHandler = null,
-        IApplicationEventHandler<PositionMonitoringRecordedEventV1>? monitoringHandler = null)
+        IApplicationEventHandler<PositionMonitoringRecordedEventV1>? monitoringHandler = null,
+        TimeProvider? clock = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IOutboxMessageStore>(store);
@@ -341,8 +443,9 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 Enabled = true,
                 MaxConcurrency = 2,
                 RetryBaseDelay = TimeSpan.FromSeconds(1),
+                PollingInterval = TimeSpan.FromMilliseconds(20),
             }),
-            new FixedTimeProvider(OccurredAt.AddMinutes(10)),
+            clock ?? new FixedTimeProvider(OccurredAt.AddMinutes(10)),
             NullLogger<ApplicationEventOutboxDispatcherWorker>.Instance);
         return new DispatcherFixture(provider, worker);
     }
@@ -353,7 +456,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
         int? schemaVersion = null,
         string? payload = null) =>
         CreateClaimCore(
-            applicationEvent.EventId,
+            applicationEvent,
             eventType ?? applicationEvent.EventType,
             schemaVersion ?? applicationEvent.SchemaVersion,
             applicationEvent.OccurredAt,
@@ -365,20 +468,20 @@ public sealed class ApplicationEventOutboxDispatcherTests
 
     private static OutboxMessageClaim CreateClaim(IApplicationEvent applicationEvent) =>
         CreateClaimCore(
-            applicationEvent.EventId,
+            applicationEvent,
             applicationEvent.EventType,
             applicationEvent.SchemaVersion,
             applicationEvent.OccurredAt,
             ApplicationEventSerializer.Serialize(applicationEvent).Payload);
 
     private static OutboxMessageClaim CreateClaimCore(
-        Guid eventId,
+        IApplicationEvent applicationEvent,
         string eventType,
         int schemaVersion,
         DateTimeOffset occurredAt,
         string payload) =>
         new(
-            eventId,
+            applicationEvent.EventId,
             eventType,
             schemaVersion,
             occurredAt,
@@ -388,9 +491,10 @@ public sealed class ApplicationEventOutboxDispatcherTests
             "claim-owner",
             Guid.NewGuid(),
             OccurredAt,
-            OccurredAt.AddMinutes(5));
+            OccurredAt.AddMinutes(5),
+            LifecycleKey: OutboxLifecycleKey.From(applicationEvent));
 
-    private static PositionOpenedEventV1 CreateOpenedEvent() =>
+    internal static PositionOpenedEventV1 CreateOpenedEvent() =>
         new(
             Guid.NewGuid(),
             OccurredAt,
@@ -469,7 +573,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 null,
                 null));
 
-    private static PositionClosedEventV1 CreateClosedEvent(Guid positionId) =>
+    internal static PositionClosedEventV1 CreateClosedEvent(Guid positionId) =>
         new(
             Guid.NewGuid(),
             OccurredAt.AddMinutes(3),
@@ -546,18 +650,6 @@ public sealed class ApplicationEventOutboxDispatcherTests
 
     }
 
-    private sealed class RecordingChangedHandler(List<int> received)
-        : IApplicationEventHandler<PositionChangedEventV1>
-    {
-        public Task HandleAsync(
-            PositionChangedEventV1 applicationEvent,
-            CancellationToken cancellationToken = default)
-        {
-            received.Add(applicationEvent.PositionChangeSequence);
-            return Task.CompletedTask;
-        }
-    }
-
     private sealed class RecordingEventHandler<TEvent>(
         List<TEvent> received) : IApplicationEventHandler<TEvent>
         where TEvent : IApplicationEvent
@@ -571,37 +663,62 @@ public sealed class ApplicationEventOutboxDispatcherTests
         }
     }
 
-    private sealed class InMemoryOutboxStore : IOutboxMessageStore
+    private sealed class InMemoryOutboxStore(bool failFirstClaim = false) : IOutboxMessageStore
     {
+        private int failFirstClaimPending = failFirstClaim ? 1 : 0;
+
+        public int ClaimFailures { get; private set; }
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<OutboxMessageClaim> Processed { get; } = new();
-        public ConcurrentQueue<OutboxMessageClaim> Retries { get; } = new();
+        public ConcurrentQueue<OutboxFailureCategory> Retries { get; } = new();
         public bool MarkProcessedResult { get; set; } = true;
+        public bool LoseCommitResponse { get; set; }
+        public bool ReadPersistedResult { get; private set; }
+        public TimeSpan LeaseLeft { get; set; } = TimeSpan.FromMinutes(3);
+        public ConcurrentQueue<OutboxMessageClaim> Ready { get; } = new();
 
-        public Task<IReadOnlyList<OutboxMessageClaim>> ClaimAsync(
-            int batchSize,
-            string claimedBy,
-            DateTimeOffset now,
-            TimeSpan claimDuration,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<OutboxMessageClaim>>([]);
-
-        public Task<bool> MarkProcessedAsync(
-            OutboxMessageClaim claim,
-            DateTimeOffset processedAt,
-            CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<OutboxMessageClaim>> ClaimAsync(int batchSize, string claimedBy,
+            TimeSpan claimDuration, CancellationToken cancellationToken = default)
         {
+            if (Interlocked.Exchange(ref failFirstClaimPending, 0) == 1)
+            {
+                ClaimFailures++;
+                throw new InvalidOperationException("Сбой при подборе.");
+            }
+
+            var claims = new List<OutboxMessageClaim>();
+            while (claims.Count < batchSize && Ready.TryDequeue(out var claim))
+                claims.Add(claim);
+            return Task.FromResult<IReadOnlyList<OutboxMessageClaim>>(claims);
+        }
+
+        public Task<TimeSpan> GetRemainingLeaseAsync(OutboxMessageClaim claim,
+            CancellationToken cancellationToken = default) => Task.FromResult(LeaseLeft);
+
+        public Task<OutboxDeliveryOutcome> FinishAsync(OutboxMessageClaim claim, OutboxFailureCategory? failureCategory,
+            int maxAttempts, TimeSpan retryDelay, CancellationToken cancellationToken = default)
+        {
+            if (failureCategory is { } category)
+            {
+                Retries.Enqueue(category);
+                return Task.FromResult(OutboxDeliveryOutcome.RetryScheduled);
+            }
             if (MarkProcessedResult)
                 Processed.Enqueue(claim);
-            return Task.FromResult(MarkProcessedResult);
+            Finished.TrySetResult();
+            if (LoseCommitResponse)
+                throw new InvalidOperationException("Подтверждение записи потеряно.");
+            return Task.FromResult(MarkProcessedResult
+                ? OutboxDeliveryOutcome.Processed : OutboxDeliveryOutcome.ClaimLost);
         }
 
-        public Task<bool> ScheduleRetryAsync(
-            OutboxMessageClaim claim,
-            DateTimeOffset nextAttemptAt,
-            CancellationToken cancellationToken = default)
+        public Task<string> ReadOutcomeAsync(OutboxMessageClaim claim, CancellationToken cancellationToken = default)
         {
-            Retries.Enqueue(claim);
-            return Task.FromResult(true);
+            ReadPersistedResult = true;
+            return Task.FromResult(Processed.IsEmpty ? "pending" : "processed");
         }
+
+        public Task<OutboxStateCounts> ReadStateCountsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new OutboxStateCounts(0, 0, 0));
     }
 }

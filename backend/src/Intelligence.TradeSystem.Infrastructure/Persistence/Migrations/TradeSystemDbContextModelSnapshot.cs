@@ -369,11 +369,44 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<int>("DeliveryGeneration")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("delivery_generation");
+
                     b.Property<string>("EventType")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)")
                         .HasColumnName("event_type");
+
+                    b.Property<DateTimeOffset?>("LastFailureAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_failure_at");
+
+                    b.Property<string>("LastFailureCategory")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("last_failure_category");
+
+                    b.Property<bool>("LifecycleGap")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("lifecycle_gap");
+
+                    b.Property<Guid?>("LifecyclePositionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lifecycle_position_id");
+
+                    b.Property<int?>("LifecycleSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("lifecycle_sequence");
+
+                    b.Property<Guid?>("LifecycleUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lifecycle_user_id");
 
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone")
@@ -396,22 +429,88 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("schema_version");
 
+                    b.Property<DateTimeOffset?>("TerminalFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("terminal_failed_at");
+
                     b.HasKey("EventId");
 
                     b.HasIndex("ClaimExpiresAt")
                         .HasDatabaseName("ix_outbox_messages_claim_expiry")
-                        .HasFilter("\"processed_at\" IS NULL");
+                        .HasFilter("processed_at IS NULL AND terminal_failed_at IS NULL");
 
                     b.HasIndex("NextAttemptAt", "CreatedAt")
                         .HasDatabaseName("ix_outbox_messages_pending")
-                        .HasFilter("\"processed_at\" IS NULL");
+                        .HasFilter("processed_at IS NULL AND terminal_failed_at IS NULL");
+
+                    b.HasIndex("LifecycleUserId", "LifecyclePositionId", "LifecycleSequence", "EventId")
+                        .HasDatabaseName("ix_outbox_messages_lifecycle_pending")
+                        .HasFilter("processed_at IS NULL AND lifecycle_position_id IS NOT NULL");
 
                     b.ToTable("outbox_messages", null, t =>
                         {
                             t.HasCheckConstraint("ck_outbox_messages_attempt_count_non_negative", "attempt_count >= 0");
 
+                            t.HasCheckConstraint("ck_outbox_messages_delivery_generation", "delivery_generation >= 0");
+
+                            t.HasCheckConstraint("ck_outbox_messages_exclusive_outcome", "processed_at IS NULL OR terminal_failed_at IS NULL");
+
+                            t.HasCheckConstraint("ck_outbox_messages_lifecycle_key", "(lifecycle_user_id IS NULL AND lifecycle_position_id IS NULL AND lifecycle_sequence IS NULL) OR (lifecycle_user_id IS NOT NULL AND lifecycle_position_id IS NOT NULL AND lifecycle_sequence IS NOT NULL AND lifecycle_sequence > 0)");
+
                             t.HasCheckConstraint("ck_outbox_messages_schema_version_positive", "schema_version > 0");
                         });
+                });
+
+            modelBuilder.Entity("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.OutboxRecoveryEntity", b =>
+                {
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<string>("DatabasePrincipal")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("database_principal");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("event_id");
+
+                    b.Property<int>("PreviousAttemptCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_attempt_count");
+
+                    b.Property<string>("PreviousFailureCategory")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("previous_failure_category");
+
+                    b.Property<int>("PreviousGeneration")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_generation");
+
+                    b.Property<DateTimeOffset?>("PreviousLastFailureAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("previous_last_failure_at");
+
+                    b.Property<DateTimeOffset>("PreviousTerminalFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("previous_terminal_failed_at");
+
+                    b.Property<DateTimeOffset>("RecoveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recovered_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("OperationId");
+
+                    b.HasIndex("EventId");
+
+                    b.ToTable("outbox_recoveries", (string)null);
                 });
 
             modelBuilder.Entity("Intelligence.TradeSystem.Infrastructure.Persistence.Entities.PortfolioPositionStateEntity", b =>

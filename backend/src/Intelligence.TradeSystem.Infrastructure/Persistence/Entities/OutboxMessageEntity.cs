@@ -15,4 +15,17 @@ public sealed class OutboxMessageEntity
     public Guid? ClaimToken { get; set; }
     public DateTimeOffset? ClaimExpiresAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }
+    public DateTimeOffset? TerminalFailedAt { get; set; }
+    public DateTimeOffset? LastFailureAt { get; set; }
+    public OutboxFailureCategory? LastFailureCategory { get; set; }
+    public int DeliveryGeneration { get; set; }
+    public Guid? LifecycleUserId { get; set; }
+    public Guid? LifecyclePositionId { get; set; }
+    public int? LifecycleSequence { get; set; }
+    public bool LifecycleGap { get; set; }
+
+    public OutboxLifecycleKey? LifecycleKey =>
+        LifecycleUserId is { } userId && LifecyclePositionId is { } positionId && LifecycleSequence is { } sequence
+            ? new(userId, positionId, sequence)
+            : null;
 }

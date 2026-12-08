@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Intelligence.TradeSystem.Infrastructure.Persistence;
 
 namespace Intelligence.TradeSystem.Infrastructure.ApplicationEvents;
 
@@ -26,6 +27,18 @@ internal static class ApplicationEventOutboxTelemetry
         Meter.CreateHistogram<double>("application_event_outbox.oldest_pending_age", "s");
     private static readonly KeyValuePair<string, object?>[] BaseTags =
         [new("dispatcher", WorkerName)];
+
+    private static readonly Gauge<int> Terminal = Meter.CreateGauge<int>("application_event_outbox.terminal", "{event}");
+    private static readonly Gauge<int> Held = Meter.CreateGauge<int>("application_event_outbox.held", "{event}");
+    private static readonly Gauge<int> ExpiredLeases =
+        Meter.CreateGauge<int>("application_event_outbox.expired_leases", "{event}");
+
+    public static void RecordState(OutboxStateCounts counts)
+    {
+        Terminal.Record(counts.Terminal, BaseTags);
+        Held.Record(counts.Held, BaseTags);
+        ExpiredLeases.Record(counts.ExpiredLeases, BaseTags);
+    }
 
     public static Activity? StartDispatchActivity(string eventType)
     {
