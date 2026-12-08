@@ -14,7 +14,7 @@ internal static partial class ApplicationEventOutboxLogMessages
     public static partial void LogClaimFailed(ILogger logger, string? exceptionType);
 
     [LoggerMessage(1204, LogLevel.Warning,
-        "Application event delivery failed. EventId={EventId}, EventType={EventType}, FailureCategory={FailureCategory}, Outcome={Outcome}")]
+        "Не удалось доставить прикладное событие. EventId={EventId}, EventType={EventType}, FailureCategory={FailureCategory}, Outcome={Outcome}")]
     public static partial void LogDeliveryFailed(ILogger logger, Guid eventId, string eventType,
         string? failureCategory, string outcome);
 
@@ -22,16 +22,16 @@ internal static partial class ApplicationEventOutboxLogMessages
     public static partial void LogDelivered(ILogger logger, Guid eventId, string eventType);
 
     [LoggerMessage(1207, LogLevel.Warning,
-        "Application event delivery outcome is uncertain. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
+        "Исход доставки прикладного события не подтверждён. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
     public static partial void LogCommitUnknown(ILogger logger, Guid eventId, string eventType, string? exceptionType);
 
-    [LoggerMessage(1208, LogLevel.Information, "Application event persisted outcome. EventId={EventId}, Outcome={Outcome}")]
+    [LoggerMessage(1208, LogLevel.Information, "Сохранённый исход доставки прикладного события. EventId={EventId}, Outcome={Outcome}")]
     public static partial void LogPersistedOutcome(ILogger logger, Guid eventId, string outcome);
 
     [LoggerMessage(1209, LogLevel.Warning,
-        "Application event lease could not be verified. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
+        "Не удалось подтвердить аренду прикладного события. EventId={EventId}, EventType={EventType}, ExceptionType={ExceptionType}")]
     public static partial void LogLeaseUnverified(ILogger logger, Guid eventId, string eventType, string? exceptionType);
 
-    [LoggerMessage(1210, LogLevel.Warning, "Outbox state sampling failed. ExceptionType={ExceptionType}")]
+    [LoggerMessage(1210, LogLevel.Warning, "Не удалось измерить состояние outbox. ExceptionType={ExceptionType}")]
     public static partial void LogStateSampleFailed(ILogger logger, string? exceptionType);
 }

@@ -37,7 +37,7 @@ public sealed class ApplicationEventOutboxDispatcherOptionsValidator
 
         if (options.MaxDeliveryAttempts <= 0)
         {
-            failures.Add("ApplicationEventOutboxDispatcher:MaxDeliveryAttempts must be greater than zero.");
+            failures.Add("ApplicationEventOutboxDispatcher:MaxDeliveryAttempts должен быть больше нуля.");
         }
 
         if (options.ClaimDuration <= TimeSpan.Zero)

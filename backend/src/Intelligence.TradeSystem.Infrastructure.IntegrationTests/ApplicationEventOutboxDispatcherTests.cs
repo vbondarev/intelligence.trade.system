@@ -79,7 +79,7 @@ public sealed class ApplicationEventOutboxDispatcherTests
                 "ApplicationEventOutboxDispatcher:PollingInterval must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:BatchSize must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:MaxConcurrency must be greater than zero.",
-                "ApplicationEventOutboxDispatcher:MaxDeliveryAttempts must be greater than zero.",
+                "ApplicationEventOutboxDispatcher:MaxDeliveryAttempts должен быть больше нуля.",
                 "ApplicationEventOutboxDispatcher:ClaimDuration must be greater than zero.",
                 "ApplicationEventOutboxDispatcher:RetryBaseDelay must be greater than zero.",
             ]).FailureMessage,
