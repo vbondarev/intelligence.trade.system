@@ -443,6 +443,19 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
         self.assertNotIn("uses:", lookup)
         push = self.workflow.split("\n  docker-build:\n")[1].split("\n  docker-build-pr:\n")[0]
         pr = self.workflow.split("\n  docker-build-pr:\n")[1].split("\n  ci-gate:\n")[0]
+        backend = self.workflow.split("\n  backend:\n")[1].split("\n  frontend:\n")[0]
+        frontend = self.workflow.split("\n  frontend:\n")[1].split("\n  docker-build:\n")[0]
+        for name, job in (("backend", backend), ("frontend", frontend)):
+            self.assertIn("needs: [classify-changes, pr-ci-reuse, post-merge-e2e-reuse]", job)
+            self.assertIn(f"PR {name} tree v1 ${{{{ steps.pr-checkout-tree.outputs.identity }}}}", job)
+        self.assertIn("if: github.event_name == 'pull_request'", backend)
+        self.assertIn("- *identify_pr_tree", frontend)
+        backend_rule = backend.split("!(github.event_name == 'push' &&", 1)[1].split("\n\n", 1)[0]
+        push_rule = push.split("!(needs['post-merge-e2e-reuse']", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(" ".join(backend_rule.split()), " ".join(
+            ("needs['post-merge-e2e-reuse']" + push_rule.removesuffix("))")).split()
+        ))
+        self.assertIn("outputs.proof_version == '1'", backend_rule)
         self.assertIn("      - post-merge-e2e-reuse\n", push)
         self.assertIn("github.event_name == 'workflow_dispatch' ||", push)
         self.assertIn("needs.backend.result == 'success' && needs.frontend.result == 'success'", push)
@@ -485,6 +498,9 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             "id": 800, "event": "pull_request", "head_sha": head, "run_number": 11, "run_attempt": 2,
             "workflow_id": 16, "repository": {"id": 100}, "path": ".github/workflows/build.yml",
         }
+        other_checkout = "1" * 40
+        evidence_target = next((field for field in ("backend", "frontend", "E2E") if variant.endswith(f":{field}")), None)
+        scenario = variant.split(":", 1)[0]
         calls = []
         nonces = []
 
@@ -511,6 +527,8 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             activity["timestamp"] = "2026-10-20T18:38:25.099Z"
         elif variant == "missing-pr":
             pr["base"]["ref"] = "main"
+        elif variant == "foreign-run":
+            run["repository"]["id"] = 101
 
         def api(request, **kwargs):
             url = urlsplit(request.full_url)
@@ -559,26 +577,58 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             elif re.fullmatch(r"actions/runs/800/attempts/[12]/jobs", path):
                 endpoint = "source-jobs"
                 attempt = int(path.split("/")[-2])
-                pr_number = 31 if variant == "other-pr" else pr["number"]
-                marker = f"PR E2E tree v1 100 {pr_number} develop {head} {checkout} {tree}"
-                steps = [] if variant == "missing-marker" else [{"name": marker, "conclusion": "success"}]
-                if variant == "different-marker-tree":
-                    steps = [{"name": marker[:-40] + "f" * 40, "conclusion": "success"}]
-                e2e_result = "skipped" if variant == "green-gate-only" or (variant == "earlier-attempt" and attempt == 2) else "success"
-                shared = {
+                base_job = {
                     "run_id": 800, "run_attempt": attempt, "head_sha": head, "status": "completed",
                     "completed_at": "2026-10-20T18:40:59Z", "conclusion": "success",
                 }
-                payload = {"jobs": [
-                    dict(shared, name="ci-gate", steps=[]),
-                    dict(shared, name="Full stack · Containers & E2E (PR)", steps=steps, conclusion=e2e_result),
-                ]}
-                if variant == "mixed-attempt":
-                    payload["jobs"][1]["run_attempt"] = attempt + 1
+                gate = dict(base_job, name="ci-gate", steps=[])
                 if variant == "post-merge-completion":
-                    payload["jobs"][0]["completed_at"] = "2026-10-20T18:41:01Z"
-            elif path == f"git/commits/{checkout}":
-                endpoint, payload = "checkout-tree", {"sha": checkout, "tree": {"sha": "f" * 40 if variant == "different-actual-tree" else tree}}
+                    gate["completed_at"] = "2026-10-20T18:41:01Z"
+                jobs = [gate]
+
+                for kind, name in (
+                    ("backend", "Backend · Build, Tests & Coverage"),
+                    ("frontend", "Frontend · Build & Checks"),
+                    ("E2E", "Full stack · Containers & E2E (PR)"),
+                ):
+                    if variant == "e2e-only" and kind != "E2E":
+                        continue
+                    marker_repo = 101 if scenario == "other-repo" and evidence_target == kind else 100
+                    marker_pr = 31 if scenario == "other-pr" and evidence_target == kind else pr["number"]
+                    marker_branch = "main" if scenario == "other-branch" and evidence_target == kind else "develop"
+                    marker_head = "2" * 40 if scenario == "other-head" and evidence_target == kind else head
+                    marker_checkout = checkout
+                    if (scenario == "different-actual-tree" and evidence_target == kind
+                        or scenario == "same-tree-different-checkout" and kind == "backend"):
+                        marker_checkout = other_checkout
+                    marker_tree = "f" * 40 if scenario == "different-marker-tree" and evidence_target == kind else tree
+                    marker = f"PR {kind} tree v1 {marker_repo} {marker_pr} {marker_branch} {marker_head} {marker_checkout} {marker_tree}"
+                    proof = {"name": marker, "status": "completed", "conclusion": "success"}
+                    steps = [proof]
+                    if (variant == "old-markers" and kind != "E2E"
+                        or scenario == "missing-marker" and evidence_target == kind):
+                        steps = []
+                    elif scenario == "duplicate-marker" and evidence_target == kind:
+                        steps.append(dict(proof))
+                    elif scenario == "unsuccessful-marker" and evidence_target == kind:
+                        proof["conclusion"] = "failure"
+                    source_job = dict(base_job, name=name, steps=steps)
+                    if (variant == "green-gate-only"
+                        or variant == "earlier-attempt" and attempt == 2
+                        or variant == "split-attempts" and (kind == "backend") == (attempt == 2)):
+                        source_job["conclusion"] = "skipped"
+                    if scenario == "mixed-attempt" and evidence_target == kind:
+                        source_job["run_attempt"] = attempt + 1
+                    if scenario == "mixed-run" and evidence_target == kind:
+                        source_job["run_id"] = 801
+                    jobs.append(source_job)
+                    if scenario == "duplicate-job" and evidence_target == kind:
+                        jobs.append(dict(source_job))
+                payload = {"jobs": jobs}
+            elif path in (f"git/commits/{checkout}", f"git/commits/{other_checkout}"):
+                sha = path.rsplit("/", 1)[1]
+                actual_tree = "f" * 40 if sha == other_checkout and scenario == "different-actual-tree" else tree
+                endpoint, payload = "checkout-tree", {"sha": sha, "tree": {"sha": actual_tree}}
             else:
                 self.fail(f"Неожиданный запрос: {request.full_url}")
             calls.append(endpoint)
@@ -594,30 +644,38 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
             return response
 
         with patch("time.sleep"):
-            stdout = self._run_inline_python("Find equivalent PR E2E for the current push", env, event, api)
+            stdout = self._run_inline_python("Find equivalent PR checks for the current push", env, event, api)
         return dict(line.split("=", 1) for line in stdout.splitlines()), calls, nonces
 
     def test_post_merge_lookup_requires_the_exact_pr_tree_and_attempt(self) -> None:
-        for variant, attempt in (("match", "2"), ("cursor-page", "2"), ("earlier-attempt", "1")):
+        for variant, attempt in (
+            ("match", "2"), ("cursor-page", "2"), ("earlier-attempt", "1"), ("same-tree-different-checkout", "2"),
+        ):
             with self.subTest(variant=variant):
                 actual, calls, nonces = self._lookup_fixture(variant)
                 self.assertEqual(actual, {
-                    "verified": "true", "ref": "refs/heads/develop", "before": "a" * 40,
+                    "verified": "true", "proof_version": "1", "ref": "refs/heads/develop", "before": "a" * 40,
                     "after": "b" * 40, "activity_id": "321", "pr": "30", "source_run": "800",
                     "source_attempt": attempt, "tree": "e" * 40,
-                    "reason": "verified same tree in a completed PR E2E attempt",
+                    "reason": "verified backend, frontend, E2E and ci-gate in one PR attempt on the pushed tree",
                 })
                 self.assertEqual(calls.count("ruleset"), 2)
                 self.assertEqual(len(nonces), 4)
                 self.assertEqual(calls.count("activity"), 2 if variant == "cursor-page" else 1)
+                self.assertEqual(calls.count("checkout-tree"), 2 if variant == "same-tree-different-checkout" else 1)
 
     def test_post_merge_lookup_falls_back_without_a_complete_proof(self) -> None:
         variants = (
             "created", "deleted", "forced", "unsupported", "changed-revision", "visible-bypass",
             "disabled", "missing-rule", "cached-rules", "rules-changed-after-lookup", "direct-push",
             "api-push", "later-activity", "stale-activity", "revision-second", "missing-activity",
-            "duplicate-page", "bad-page", "missing-pr", "other-pr", "mixed-attempt", "missing-marker",
-            "green-gate-only", "post-merge-completion", "different-marker-tree", "different-actual-tree", "timeout",
+            "duplicate-page", "bad-page", "missing-pr", "foreign-run", "green-gate-only", "split-attempts",
+            "e2e-only", "old-markers", "post-merge-completion", "timeout",
+            *(f"{scenario}:{kind}" for kind in ("backend", "frontend", "E2E") for scenario in (
+                "other-pr", "other-repo", "other-branch", "other-head", "mixed-attempt", "mixed-run",
+                "missing-marker", "duplicate-marker", "unsuccessful-marker", "duplicate-job",
+                "different-marker-tree", "different-actual-tree",
+            )),
         )
         for variant in variants:
             with self.subTest(variant=variant):
@@ -632,49 +690,88 @@ class PullRequestWorkflowSecurityTests(unittest.TestCase):
                 actual, _, _ = self._lookup_fixture(failed_endpoint=endpoint)
                 self.assertEqual(set(actual), {"reason"})
 
-    def test_post_merge_gate_only_accepts_complete_proof_for_skipped_e2e(self) -> None:
+    def test_gate_accepts_complete_routes_and_rejects_partial_routes(self) -> None:
         script = self.workflow.split("      - name: Validate selected CI path\n", 1)[1]
         script = textwrap.dedent(script.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
         bash = self._find_bash()
+        subprocess.run([bash, "-n", "-c", script], check=True, timeout=5)
+        ref, before, after, tree = "refs/heads/develop", "a" * 40, "b" * 40, "e" * 40
         baseline = {
             "EVENT_NAME": "push", "CLASSIFIER_RESULT": "success", "CI_PATH": "full",
             "AGENT_ASSETS_VALIDATION_RESULT": "success", "PR_WORKFLOW_VALIDATION_RESULT": "skipped",
-            "DOCS_VALIDATION_RESULT": "skipped", "BACKEND_RESULT": "success", "FRONTEND_RESULT": "success",
-            "PR_E2E_RESULT": "skipped", "PUSH_E2E_RESULT": "skipped", "REUSE_RESULT": "skipped",
-            "POST_MERGE_REUSE_RESULT": "success", "POST_MERGE_VERIFIED": "true", "POST_MERGE_REASON": "verified",
-            "POST_MERGE_REF": "refs/heads/develop", "POST_MERGE_BEFORE": "a" * 40, "POST_MERGE_AFTER": "b" * 40,
+            "DOCS_VALIDATION_RESULT": "skipped", "BACKEND_RESULT": "skipped", "FRONTEND_RESULT": "skipped",
+            "PR_E2E_RESULT": "skipped", "PUSH_E2E_RESULT": "skipped",
+            "REUSE_RESULT": "skipped", "CI_SNAPSHOT": "", "REUSE_SNAPSHOT": "",
+            "SOURCE_RUN": "", "SOURCE_ATTEMPT": "", "REUSE_REASON": "",
+            "POST_MERGE_REUSE_RESULT": "success", "POST_MERGE_VERIFIED": "true",
+            "POST_MERGE_PROOF_VERSION": "1", "POST_MERGE_REASON": "verified",
+            "POST_MERGE_REF": ref, "POST_MERGE_BEFORE": before, "POST_MERGE_AFTER": after,
             "POST_MERGE_ACTIVITY_ID": "321", "POST_MERGE_PR": "30", "POST_MERGE_SOURCE_RUN": "800",
-            "POST_MERGE_SOURCE_ATTEMPT": "2", "POST_MERGE_TREE": "e" * 40,
-            "PUSH_BEFORE": "a" * 40, "GITHUB_REF": "refs/heads/develop", "GITHUB_SHA": "b" * 40,
+            "POST_MERGE_SOURCE_ATTEMPT": "2", "POST_MERGE_TREE": tree,
+            "PUSH_REF": ref, "PUSH_BEFORE": before, "PUSH_AFTER": after, "GITHUB_REF": ref, "GITHUB_SHA": after,
             "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "owner/repo",
         }
-        cases = {
-            "proof": ({}, True, True),
-            "normal": ({"PUSH_E2E_RESULT": "success", "POST_MERGE_VERIFIED": ""}, True, False),
-            "no-proof": ({"POST_MERGE_VERIFIED": ""}, False, False),
-            "bad-ref": ({"POST_MERGE_REF": "refs/heads/main"}, False, False),
-            "bad-before": ({"POST_MERGE_BEFORE": "c" * 40}, False, False),
-            "bad-after": ({"POST_MERGE_AFTER": "c" * 40}, False, False),
-            "bad-tree": ({"POST_MERGE_TREE": "bad"}, False, False),
-            "missing-pr": ({"POST_MERGE_PR": ""}, False, False),
-            "missing-attempt": ({"POST_MERGE_SOURCE_ATTEMPT": ""}, False, False),
-            "missing-run": ({"POST_MERGE_SOURCE_RUN": ""}, False, False),
-            "lookup-failed": ({"POST_MERGE_REUSE_RESULT": "failure"}, False, False),
-            "lookup-failed-e2e-ran": ({"POST_MERGE_REUSE_RESULT": "failure", "PUSH_E2E_RESULT": "success"}, True, False),
-            "bad-activity": ({"POST_MERGE_ACTIVITY_ID": "-12"}, False, False),
-            "failed-e2e": ({"PUSH_E2E_RESULT": "failure"}, False, False),
-            "failed-backend": ({"BACKEND_RESULT": "failure"}, False, False),
-            "dispatch-skip": ({"EVENT_NAME": "workflow_dispatch"}, False, False),
-            "dispatch-full": ({"EVENT_NAME": "workflow_dispatch", "PUSH_E2E_RESULT": "success"}, True, False),
+        full = {job: "success" for job in ("BACKEND_RESULT", "FRONTEND_RESULT", "PUSH_E2E_RESULT")}
+        pr = {
+            "EVENT_NAME": "pull_request", "PR_WORKFLOW_VALIDATION_RESULT": "success",
+            "POST_MERGE_REUSE_RESULT": "skipped", "POST_MERGE_PROOF_VERSION": "",
         }
-        for name, (changes, success, receipt) in cases.items():
+        dispatch = {
+            "EVENT_NAME": "workflow_dispatch", "POST_MERGE_REUSE_RESULT": "skipped",
+            "POST_MERGE_PROOF_VERSION": "",
+        }
+        cases = {
+            "proof": ({}, True),
+            "normal": (dict(full, POST_MERGE_VERIFIED="", POST_MERGE_REASON="repository activity is not a PR merge"), True),
+            "no-proof": ({"POST_MERGE_VERIFIED": ""}, False),
+            "e2e-only-proof": ({"POST_MERGE_PROOF_VERSION": ""}, False),
+            "bad-ref": ({"POST_MERGE_REF": "refs/heads/main"}, False),
+            "bad-before": ({"POST_MERGE_BEFORE": "c" * 40}, False),
+            "bad-after": ({"POST_MERGE_AFTER": "c" * 40}, False),
+            "event-after-mismatch": ({"PUSH_AFTER": "c" * 40}, False),
+            "bad-tree": ({"POST_MERGE_TREE": "bad"}, False),
+            "missing-pr": ({"POST_MERGE_PR": ""}, False),
+            "missing-attempt": ({"POST_MERGE_SOURCE_ATTEMPT": ""}, False),
+            "missing-run": ({"POST_MERGE_SOURCE_RUN": ""}, False),
+            "lookup-failed": ({"POST_MERGE_REUSE_RESULT": "failure"}, False),
+            "lookup-skipped": ({"POST_MERGE_REUSE_RESULT": "skipped"}, False),
+            "lookup-failed-full": (dict(full, POST_MERGE_REUSE_RESULT="failure"), True),
+            "lookup-skipped-full": (dict(full, POST_MERGE_REUSE_RESULT="skipped"), True),
+            "e2e-skipped-with-proof": (dict(full, PUSH_E2E_RESULT="skipped"), False),
+            "only-e2e-ran-with-proof": ({"PUSH_E2E_RESULT": "success"}, False),
+            "backend-skipped-with-proof": (dict(full, BACKEND_RESULT="skipped"), False),
+            "frontend-skipped-with-proof": (dict(full, FRONTEND_RESULT="skipped"), False),
+            "bad-activity": ({"POST_MERGE_ACTIVITY_ID": "-12"}, False),
+            "failed-e2e": (dict(full, PUSH_E2E_RESULT="failure"), False),
+            "failed-backend": (dict(full, BACKEND_RESULT="failure"), False),
+            "cancelled-frontend": (dict(full, FRONTEND_RESULT="cancelled"), False),
+            "failed-classifier": ({"CLASSIFIER_RESULT": "failure"}, False),
+            "failed-agent-assets": ({"AGENT_ASSETS_VALIDATION_RESULT": "failure"}, False),
+            "dispatch-skip": (dispatch, False),
+            "dispatch-full": ({**dispatch, **full}, True),
+            "docs": (dict(pr, CI_PATH="docs", DOCS_VALIDATION_RESULT="success"), True),
+            "docs-partial": (dict(pr, CI_PATH="docs", DOCS_VALIDATION_RESULT="success", BACKEND_RESULT="success"), False),
+            "pr-full": ({**full, **pr, "PUSH_E2E_RESULT": "skipped", "PR_E2E_RESULT": "success"}, True),
+            "pr-full-missing-e2e": ({**full, **pr, "PUSH_E2E_RESULT": "skipped"}, False),
+            "pr-body-only": (dict(pr, REUSE_RESULT="success", SOURCE_RUN="80", SOURCE_ATTEMPT="1",
+                                  CI_SNAPSHOT="f" * 64, REUSE_SNAPSHOT="f" * 64), True),
+        }
+        for name, (changes, success) in cases.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 environment = {**os.environ, **baseline, **changes, "GITHUB_STEP_SUMMARY": "summary"}
                 result = subprocess.run([bash, "-c", script], cwd=directory, env=environment,
                                         capture_output=True, text=True, check=False, timeout=5)
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 summary = Path(directory, "summary").read_text(encoding="utf-8")
-                self.assertEqual("activity 321 from [run 800, attempt 2]" in summary, receipt)
+                self.assertEqual("Reused backend, frontend and E2E" in summary, name == "proof")
+                if name == "proof":
+                    self.assertIn(f"Push transition: `{ref}` before `{before}` after `{after}`", summary)
+                    self.assertIn(f"Repository Activity `321` confirmed a PR merge for PR #30 on Git tree `{tree}`", summary)
+                    self.assertIn("https://github.com/owner/repo/actions/runs/800/attempts/2", summary)
+                elif name == "normal":
+                    self.assertIn("repository activity is not a PR merge", summary)
+                    self.assertIn("Full CI: backend, frontend and E2E ran.", summary)
+
 
 if __name__ == "__main__":
     unittest.main()
