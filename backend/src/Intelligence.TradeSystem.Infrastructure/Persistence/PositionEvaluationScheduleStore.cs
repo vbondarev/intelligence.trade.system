@@ -7,17 +7,35 @@ using NpgsqlTypes;
 
 namespace Intelligence.TradeSystem.Infrastructure.Persistence;
 
+internal enum PositionEvaluationClaimKind
+{
+    Reserve,
+    Early,
+}
+
+internal sealed record PositionEvaluationAttemptTiming(
+    PositionEvaluationClaimKind Kind,
+    DateTimeOffset EffectiveDueAt,
+    DateTimeOffset StartedAtUtc,
+    long StartTimestamp);
+
 internal sealed record PositionEvaluationLease(UserId UserId, PositionId PositionId, Guid Token)
 {
+    internal PositionEvaluationClaimKind ClaimKind { get; init; }
+    internal DateTimeOffset ClaimAt { get; init; }
+    internal long ClaimTimestamp { get; init; }
+    internal PositionEvaluationAttemptTiming? Timing { get; set; }
     internal bool Early { get; set; }
     internal bool Started { get; set; }
 }
 
 internal sealed class PositionEvaluationScheduleStore(
     TradeSystemDbContext dbContext,
-    PositionEvaluationScheduleClock clock)
+    PositionEvaluationScheduleClock clock,
+    TimeProvider? timeProvider = null)
 {
     private readonly PositionEvaluationScheduleClock scheduleClock = clock;
+    private readonly TimeProvider attemptClock = timeProvider ?? TimeProvider.System;
 
     internal const string Eligibility = """
         a.exchange_id = 'Bybit' AND a.connection_status <> 'Disabled'
@@ -58,9 +76,11 @@ internal sealed class PositionEvaluationScheduleStore(
     internal async Task<PositionEvaluationLease?> ClaimAsync(
         TimeSpan leaseDuration, CancellationToken cancellationToken, bool early = false)
     {
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var databaseTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
+        await using var transaction = new PositionEvaluationCommitScope(
+            await dbContext.Database.BeginTransactionAsync(cancellationToken));
+        var databaseTransaction = (NpgsqlTransaction)transaction.Transaction.GetDbTransaction();
         var now = await scheduleClock.GetUtcNowAsync(databaseTransaction, cancellationToken);
+        var timestamp = attemptClock.GetTimestamp();
         var token = Guid.NewGuid();
         var candidate = early ? EarlyCandidates : ReserveCandidate;
         await using var command = CreateCommand(databaseTransaction, $"""
@@ -69,7 +89,7 @@ internal sealed class PositionEvaluationScheduleStore(
             SET lease_token = @token, lease_until = @lease_until
             FROM candidate c
             WHERE s.position_id = c.position_id
-            RETURNING c.user_id, s.position_id
+            RETURNING c.user_id, s.position_id, s.next_check_at
             """);
         command.Parameters.AddWithValue("now", now);
         command.Parameters.AddWithValue("token", token);
@@ -78,10 +98,20 @@ internal sealed class PositionEvaluationScheduleStore(
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             if (await reader.ReadAsync(cancellationToken))
-                lease = new(UserId.FromGuid(reader.GetGuid(0)), PositionId.FromGuid(reader.GetGuid(1)), token) { Early = early };
+            {
+                var kind = early ? PositionEvaluationClaimKind.Early : PositionEvaluationClaimKind.Reserve;
+                lease = new(UserId.FromGuid(reader.GetGuid(0)), PositionId.FromGuid(reader.GetGuid(1)), token)
+                {
+                    ClaimKind = kind,
+                    ClaimAt = now,
+                    ClaimTimestamp = timestamp,
+                    Timing = early ? null : new(kind, reader.GetFieldValue<DateTimeOffset>(2), now, timestamp),
+                    Early = early,
+                };
+            }
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(PositionEvaluationCommitPhase.Claim, cancellationToken);
         return lease;
     }
 
@@ -141,8 +171,9 @@ internal sealed class PositionEvaluationScheduleStore(
     internal async Task<bool> FinishAsync(
         PositionEvaluationLease lease, TimeSpan interval, bool excluded, CancellationToken cancellationToken)
     {
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        var databaseTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
+        await using var transaction = new PositionEvaluationCommitScope(
+            await dbContext.Database.BeginTransactionAsync(cancellationToken));
+        var databaseTransaction = (NpgsqlTransaction)transaction.Transaction.GetDbTransaction();
         var leaseUntil = await LockAsync(databaseTransaction, lease, cancellationToken);
         if (leaseUntil is null)
             return false;
@@ -165,7 +196,7 @@ internal sealed class PositionEvaluationScheduleStore(
         if (!excluded && !lease.Early)
             command.Parameters.AddWithValue("next_check", now + interval);
         var changed = await command.ExecuteNonQueryAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        await transaction.CommitAsync(PositionEvaluationCommitPhase.Finish, cancellationToken);
         return changed == 1;
     }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Intelligence.TradeSystem.Domain.Identity;
 
 namespace Intelligence.TradeSystem.Application.Evaluations;
@@ -8,9 +9,14 @@ namespace Intelligence.TradeSystem.Application.Evaluations;
 /// </summary>
 public interface IPositionEvaluationTransaction
 {
+    [SuppressMessage(
+        "Design",
+        "CA1068",
+        Justification = "Порядок параметров сохраняет существующие позиционные вызовы и согласованную сигнатуру.")]
     Task ExecuteAsync(
         UserId userId,
         PositionId positionId,
         Func<CancellationToken, Task> operation,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool classifyCommitFailure = false);
 }

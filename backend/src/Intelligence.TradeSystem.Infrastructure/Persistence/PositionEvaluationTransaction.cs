@@ -11,7 +11,8 @@ public sealed class PositionEvaluationTransaction(TradeSystemDbContext dbContext
         UserId userId,
         PositionId positionId,
         Func<CancellationToken, Task> operation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool classifyCommitFailure = false)
     {
         ArgumentNullException.ThrowIfNull(operation);
 
@@ -35,8 +36,8 @@ public sealed class PositionEvaluationTransaction(TradeSystemDbContext dbContext
             return;
         }
 
-        await using var transaction =
-            await dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = new PositionEvaluationCommitScope(
+            await dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false));
         try
         {
             await RecommendationPositionLock
@@ -54,13 +55,15 @@ public sealed class PositionEvaluationTransaction(TradeSystemDbContext dbContext
                     cancellationToken)
                 .ConfigureAwait(false);
             await operation(cancellationToken).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(
+                classifyCommitFailure ? PositionEvaluationCommitPhase.Evaluation : null,
+                cancellationToken).ConfigureAwait(false);
         }
         catch
         {
             try
             {
-                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                await transaction.RollbackAsync().ConfigureAwait(false);
             }
             finally
             {

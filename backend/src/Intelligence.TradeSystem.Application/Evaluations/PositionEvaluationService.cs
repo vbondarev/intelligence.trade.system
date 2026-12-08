@@ -344,7 +344,8 @@ public sealed class PositionEvaluationService(
                 if (schedule is not null)
                     await schedule.CompleteSuccessAsync(persistenceCancellationToken);
             },
-            cancellationToken);
+            cancellationToken,
+            classifyCommitFailure: schedule is not null);
 
         if (persistedAssessment is null)
         {

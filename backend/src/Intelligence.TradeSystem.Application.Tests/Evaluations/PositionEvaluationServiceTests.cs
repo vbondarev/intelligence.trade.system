@@ -1768,7 +1768,8 @@ public sealed class PositionEvaluationServiceTests
             UserId userId,
             PositionId positionId,
             Func<CancellationToken, Task> operation,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            bool classifyCommitFailure = false) =>
             operation(cancellationToken);
     }
 

@@ -158,6 +158,12 @@ public sealed partial class AuthenticationIntegrationTests
             run.Clock.Set(run.InitialTime.AddSeconds(5));
             await run.Worker.SweepAsync(default);
             Assert.Equal(0, run.Market.Calls);
+            var rejectedAttempt = Assert.Single(run.Log.Attempts);
+            Assert.Equal("excluded", rejectedAttempt["Outcome"]);
+            Assert.Equal("not_confirmed", rejectedAttempt["Timing"]);
+            Assert.Null(rejectedAttempt["WaitMs"]);
+            Assert.Null(rejectedAttempt["DurationMs"]);
+            Assert.IsType<double>(rejectedAttempt["ProcessingMs"]);
             var parked = await run.Db.PositionEvaluationSignals.AsNoTracking().SingleAsync();
             Assert.Equal(initial.Liquidation.EnteredAt, parked.Liquidation.EnteredAt);
             Assert.False(parked.Liquidation.Attempted);
