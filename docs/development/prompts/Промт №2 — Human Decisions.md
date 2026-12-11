@@ -1,7 +1,7 @@
 
 Проведи этап Human Decisions для текущей задачи проекта `vbondarev/intelligence.trade.system`.
 
-Используй результаты последнего Discovery Report, актуальные инструкции репозитория и workflow `.agents/skills/trade-system-discovery/SKILL.md`.
+Используй результаты последнего Discovery Report, актуальные инструкции репозитория и workflow `.agents/skills/dev-discovery/SKILL.md`.
 
 **Твоя роль — технический аналитик и архитектор.**
 

@@ -1,6 +1,6 @@
 ---
-name: trade-system-discovery
-description: Проводит Discovery идеи или проблемы до согласования scope, требований и критериев приёмки в GitHub Issue.
+name: dev-discovery
+description: Проводит Discovery идеи или проблемы до согласования объёма, требований и критериев приёмки в GitHub Issue.
 ---
 
 # Discovery
@@ -36,7 +36,7 @@ description: Проводит Discovery идеи или проблемы до с
 
 Если Issue уже создан и сверка не закончена, передай его номер, ссылку и конкретный остаток сверки. При расхождении назови несовпадающий WHAT или labels и продолжи №3.1 по существующему номеру.
 
-Для выбора следующего действия по подтверждённому Issue передай результат в [Delivery](../trade-system-delivery/SKILL.md) и [next-stage](../next-stage/SKILL.md).
+Для выбора следующего действия по подтверждённому Issue передай результат в [Delivery](../dev-delivery/SKILL.md) и [next-stage](../next-stage/SKILL.md).
 
 ## Классификация Issue
 

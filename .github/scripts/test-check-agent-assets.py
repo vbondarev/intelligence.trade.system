@@ -114,7 +114,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
     def errors(self) -> list[str]:
         return validate_repository(self.root)
 
-    def skill_file(self, skill_name: str = "trade-system-delivery") -> Path:
+    def skill_file(self, skill_name: str = "dev-delivery") -> Path:
         return self.root / ".agents" / "skills" / skill_name / "SKILL.md"
 
     def test_valid_project_owned_assets_pass(self) -> None:
@@ -123,7 +123,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
     def test_missing_skill_name_fails(self) -> None:
         path = self.skill_file()
         path.write_text(
-            path.read_text(encoding="utf-8").replace("name: trade-system-delivery\n", ""),
+            path.read_text(encoding="utf-8").replace("name: dev-delivery\n", ""),
             encoding="utf-8",
         )
         self.assertTrue(any("отсутствует 'name'" in error for error in self.errors()))
@@ -132,7 +132,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.skill_file()
         path.write_text(
             path.read_text(encoding="utf-8").replace(
-                "name: trade-system-delivery",
+                "name: dev-delivery",
                 'name: ""',
             ),
             encoding="utf-8",
@@ -180,7 +180,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.skill_file()
         path.write_text(
             "---\n"
-            "name: trade-system-delivery\n"
+            "name: dev-delivery\n"
             "description: Описание workflow.\n"
             "  unexpected: value\n"
             "---\n"
@@ -195,7 +195,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.skill_file()
         path.write_text(
             "---\n"
-            "name: trade-system-delivery\n"
+            "name: dev-delivery\n"
             "  malformed\n"
             "description: Описание workflow.\n"
             "---\n"
@@ -210,7 +210,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.skill_file()
         path.write_text(
             "---\n"
-            "name: trade-system-delivery\n"
+            "name: dev-delivery\n"
             "\n"
             "description: Описание workflow.\n"
             "---\n"
@@ -222,7 +222,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
     def test_valid_quoted_frontmatter_scalars_pass(self) -> None:
         path = self.skill_file()
         path.write_text(
-            '---\nname: "trade-system-delivery"\n'
+            '---\nname: "dev-delivery"\n'
             'description: "Описание [workflow]"\n---\n# Процесс\n',
             encoding="utf-8",
         )
@@ -253,11 +253,11 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         self.assertTrue(any("повторяется ключ 'name'" in error for error in self.errors()))
 
     def test_same_skill_name_in_multiple_directories_fails(self) -> None:
-        path = self.skill_file("trade-system-discovery")
+        path = self.skill_file("dev-discovery")
         path.write_text(
             path.read_text(encoding="utf-8").replace(
-                "name: trade-system-discovery",
-                "name: trade-system-delivery",
+                "name: dev-discovery",
+                "name: dev-delivery",
             ),
             encoding="utf-8",
         )
@@ -267,7 +267,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.skill_file()
         path.write_text(
             path.read_text(encoding="utf-8").replace(
-                "name: trade-system-delivery",
+                "name: dev-delivery",
                 "name: different-skill",
             ),
             encoding="utf-8",
@@ -275,7 +275,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         self.assertTrue(any("не совпадает с именем каталога" in error for error in self.errors()))
 
     def test_missing_required_workflow_skill_fails(self) -> None:
-        self.skill_file("trade-system-discovery").unlink()
+        self.skill_file("dev-discovery").unlink()
         self.assertTrue(any("не удалось прочитать файл" in error for error in self.errors()))
 
     def test_broken_markdown_link_fails(self) -> None:
@@ -315,7 +315,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         path = self.root / "AGENTS.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace(
-                ".agents/skills/trade-system-delivery/SKILL.md\n",
+                ".agents/skills/dev-delivery/SKILL.md\n",
                 "",
             ),
             encoding="utf-8",
@@ -323,14 +323,14 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         self.assertTrue(
             any(
                 "обязательная routing-ссылка" in error
-                and "trade-system-delivery" in error
+                and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_control_file_route_inside_html_comment_fails(self) -> None:
         path = self.root / "AGENTS.md"
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace(
                 route,
@@ -341,14 +341,14 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "обязательная routing-ссылка" in error and "trade-system-delivery" in error
+                "обязательная routing-ссылка" in error and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_control_file_route_inside_fenced_code_fails(self) -> None:
         path = self.root / "AGENTS.md"
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace(
                 route,
@@ -359,14 +359,14 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "обязательная routing-ссылка" in error and "trade-system-delivery" in error
+                "обязательная routing-ссылка" in error and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_control_file_route_inside_indented_code_fails(self) -> None:
         path = self.root / "AGENTS.md"
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace(
                 route,
@@ -377,14 +377,14 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "обязательная routing-ссылка" in error and "trade-system-delivery" in error
+                "обязательная routing-ссылка" in error and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_tab_indented_control_file_route_fails(self) -> None:
         path = self.root / "AGENTS.md"
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace(
                 route,
@@ -395,19 +395,19 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "обязательная routing-ссылка" in error and "trade-system-delivery" in error
+                "обязательная routing-ссылка" in error and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_shorter_fence_does_not_close_longer_fence(self) -> None:
         path = self.root / "AGENTS.md"
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         content = path.read_text(encoding="utf-8").replace(route, "", 1)
         path.write_text(
             content
             + "\n````text\n"
-            + ".agents/skills/trade-system-pr-review/SKILL.md\n"
+            + ".agents/skills/dev-pr-review/SKILL.md\n"
             + "```\n"
             + route
             + "\n",
@@ -415,13 +415,13 @@ class AgentAssetsValidatorTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "обязательная routing-ссылка" in error and "trade-system-delivery" in error
+                "обязательная routing-ссылка" in error and "dev-delivery" in error
                 for error in self.errors()
             )
         )
 
     def test_matching_or_longer_fence_closes_longer_fence(self) -> None:
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         for closing_fence in ("````", "`````"):
             with self.subTest(closing_fence=closing_fence):
                 path = self.root / "AGENTS.md"
@@ -429,7 +429,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
                 path.write_text(
                     content
                     + "\n````text\n"
-                    + ".agents/skills/trade-system-pr-review/SKILL.md\n"
+                    + ".agents/skills/dev-pr-review/SKILL.md\n"
                     + closing_fence
                     + "\n"
                     + route
@@ -439,13 +439,13 @@ class AgentAssetsValidatorTests(unittest.TestCase):
                 self.assertEqual([], self.errors())
 
     def test_tilde_fence_closes_with_same_character_and_length(self) -> None:
-        route = ".agents/skills/trade-system-delivery/SKILL.md"
+        route = ".agents/skills/dev-delivery/SKILL.md"
         path = self.root / "AGENTS.md"
         content = path.read_text(encoding="utf-8").replace(route, "", 1)
         path.write_text(
             content
             + "\n~~~~text\n"
-            + ".agents/skills/trade-system-pr-review/SKILL.md\n"
+            + ".agents/skills/dev-pr-review/SKILL.md\n"
             + "~~~~~\n"
             + route
             + "\n",
@@ -477,7 +477,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
 
     def test_unclosed_skill_frontmatter_fails(self) -> None:
         self.skill_file().write_text(
-            "---\nname: trade-system-delivery\ndescription: Missing close\n",
+            "---\nname: dev-delivery\ndescription: Missing close\n",
             encoding="utf-8",
         )
         self.assertTrue(any("frontmatter не закрыт" in error for error in self.errors()))
@@ -499,7 +499,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
             "\n".join(
                 line
                 for line in path.read_text(encoding="utf-8").splitlines()
-                if "`trade-system-discovery`" not in line
+                if "`dev-discovery`" not in line
             )
             + "\n",
             encoding="utf-8",
@@ -509,7 +509,7 @@ class AgentAssetsValidatorTests(unittest.TestCase):
     def _registry_with_delivery_row(self, hidden_row: str) -> None:
         path = self.root / ".agents" / "skills" / "README.md"
         text = path.read_text(encoding="utf-8")
-        row = "| `trade-system-delivery` | Процесс |"
+        row = "| `dev-delivery` | Процесс |"
         path.write_text(
             text.replace(row + "\n", "", 1) + "\n" + hidden_row + "\n",
             encoding="utf-8",
@@ -517,33 +517,33 @@ class AgentAssetsValidatorTests(unittest.TestCase):
 
     def test_registry_row_inside_html_comment_is_ignored(self) -> None:
         self._registry_with_delivery_row(
-            "<!--\n| `trade-system-delivery` | Процесс |\n-->"
+            "<!--\n| `dev-delivery` | Процесс |\n-->"
         )
         self.assertTrue(
             any(
-                "обязательный skill 'trade-system-delivery' не указан" in error
+                "обязательный skill 'dev-delivery' не указан" in error
                 for error in self.errors()
             )
         )
 
     def test_registry_row_inside_fenced_code_is_ignored(self) -> None:
         self._registry_with_delivery_row(
-            "```\n| `trade-system-delivery` | Процесс |\n```"
+            "```\n| `dev-delivery` | Процесс |\n```"
         )
         self.assertTrue(
             any(
-                "обязательный skill 'trade-system-delivery' не указан" in error
+                "обязательный skill 'dev-delivery' не указан" in error
                 for error in self.errors()
             )
         )
 
     def test_registry_row_inside_indented_code_is_ignored(self) -> None:
         self._registry_with_delivery_row(
-            "    | `trade-system-delivery` | Процесс |"
+            "    | `dev-delivery` | Процесс |"
         )
         self.assertTrue(
             any(
-                "обязательный skill 'trade-system-delivery' не указан" in error
+                "обязательный skill 'dev-delivery' не указан" in error
                 for error in self.errors()
             )
         )
@@ -612,9 +612,9 @@ class SkillCategoriesTests(unittest.TestCase):
 
     def test_missing_workflow_skill_file_fails(self) -> None:
         (
-            self.root / ".agents" / "skills" / "trade-system-pr-review" / "SKILL.md"
+            self.root / ".agents" / "skills" / "dev-pr-review" / "SKILL.md"
         ).unlink()
-        self.assert_error("trade-system-pr-review/SKILL.md", "не удалось прочитать файл")
+        self.assert_error("dev-pr-review/SKILL.md", "не удалось прочитать файл")
 
     def test_missing_specialized_skill_file_fails(self) -> None:
         (self.root / ".agents" / "skills" / SPECIALIZED_SKILL / "SKILL.md").unlink()
@@ -671,11 +671,11 @@ class SkillCategoriesTests(unittest.TestCase):
         self.assert_error(FRONTEND_AGENTS, "внутренняя ссылка не существует")
 
     def test_workflow_skill_in_specialized_registry_fails(self) -> None:
-        row = self.row("trade-system-delivery")
+        row = self.row("dev-delivery")
         self.replace_in(self.registry, row, "")
         self.replace_in(self.registry, "\n## External skills", row + "\n## External skills")
         self.assert_error(
-            "'trade-system-delivery'",
+            "'dev-delivery'",
             "указан в разделе 'Specialized skills'",
             "относится к разделу 'Workflow skills'",
         )
@@ -729,9 +729,9 @@ class SkillCategoriesTests(unittest.TestCase):
         self.replace_in(
             self.registry,
             "### Workflow skills\n",
-            self.row("trade-system-delivery") + "\n### Workflow skills\n",
+            self.row("dev-delivery") + "\n### Workflow skills\n",
         )
-        self.assert_error("'trade-system-delivery'", "указан вне разделов")
+        self.assert_error("'dev-delivery'", "указан вне разделов")
 
     def test_external_skill_stays_outside_project_owned_validation(self) -> None:
         write_text(

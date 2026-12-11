@@ -1,7 +1,7 @@
 
 Подготовь полноценный технический Implementation Plan для текущего согласованного GitHub Issue проекта `vbondarev/intelligence.trade.system`.
 
-Используй актуальные инструкции репозитория и workflow `.agents/skills/trade-system-delivery/SKILL.md`.
+Используй актуальные инструкции репозитория и workflow `.agents/skills/dev-delivery/SKILL.md`.
 
 **Твоя роль — технический архитектор и ведущий разработчик, отвечающий за анализ и проектирование реализации.**
 
@@ -46,7 +46,7 @@ Implementation Plan должен содержать все существенн�
 - актуальную целевую ветку `develop` с фиксацией полного HEAD SHA;
 - корневой `AGENTS.md`;
 - все применимые локальные и path-specific instructions;
-- `.agents/skills/trade-system-delivery/SKILL.md`;
+- `.agents/skills/dev-delivery/SKILL.md`;
 - релевантные ADR;
 - применимые contract docs;
 - текущую архитектуру проекта;
