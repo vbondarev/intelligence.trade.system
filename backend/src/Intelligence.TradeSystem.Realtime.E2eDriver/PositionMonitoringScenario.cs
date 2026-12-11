@@ -216,7 +216,7 @@ internal sealed class PositionMonitoringScenario(string connection, Guid userId,
         db.OutboxMessages.RemoveRange(messages);
         await db.SaveChangesAsync();
 
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"DELETE FROM position_assessment_comparisons WHERE position_id = {positionId}");
         await db.RecommendationStabilityStates.Where(row => row.PositionId == positionId).ExecuteDeleteAsync();
 

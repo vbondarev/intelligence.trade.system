@@ -29,6 +29,8 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Authentication.IntegrationTests;
 
 public sealed partial class AuthenticationIntegrationTests
@@ -130,7 +132,7 @@ public sealed partial class AuthenticationIntegrationTests
             Assert.Equal(HttpStatusCode.OK, after.StatusCode);
             using var isolated = await other.GetAsync(resource);
             Assert.Equal(HttpStatusCode.NotFound, isolated.StatusCode);
-            Assert.NotSame(otherEvent.Task, await Task.WhenAny(otherEvent.Task, Task.Delay(500)));
+            Assert.NotSame(otherEvent.Task, await TestTask.WaitForAnyOrTimeoutAsync(TimeSpan.FromMilliseconds(500), otherEvent.Task));
 
             var completed = await verification.PositionEvaluationSchedules.AsNoTracking().SingleAsync();
             Assert.Equal(expectedAttemptAt, completed.LastCheckedAt);

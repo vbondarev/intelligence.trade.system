@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using static Intelligence.TradeSystem.Exchanges.Tests.Realtime.BybitRealtimeTestData;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Exchanges.Tests.Realtime;
 
 public sealed class BybitRealtimeProviderTests
@@ -846,7 +848,7 @@ public sealed class BybitRealtimeProviderTests
         var deliverSecond = Task.Run(() => provider.HandlePositions(second));
         await repeatedSignal.Entered.WaitAsync(CompletionTimeout);
         var reportLoss = Task.Run(() => provider.HandlePositions(UnmappablePositions()));
-        var lossReportedDuringSignal = await Task.WhenAny(reportLoss, Task.Delay(PendingProbe)) == reportLoss;
+        var lossReportedDuringSignal = await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, reportLoss) == reportLoss;
 
         repeatedSignal.Release();
         await Task.WhenAll(deliverSecond, reportLoss).WaitAsync(CompletionTimeout);
@@ -899,7 +901,7 @@ public sealed class BybitRealtimeProviderTests
         var reportLoss = Task.Run(() => provider.HandlePositions(UnmappablePositions()));
         await signal.Entered.WaitAsync(CompletionTimeout);
         var deliverPosition = Task.Run(() => provider.HandlePositions(position));
-        var admittedDuringSignal = await Task.WhenAny(deliverPosition, Task.Delay(PendingProbe)) == deliverPosition;
+        var admittedDuringSignal = await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, deliverPosition) == deliverPosition;
 
         // Отказ регистрирует demand раньше допуска наблюдения: оно ждёт принятого повтора.
         signal.Release();
@@ -942,7 +944,7 @@ public sealed class BybitRealtimeProviderTests
         await walletCallback.Entered.WaitAsync(CompletionTimeout);
         var deliverPosition = Task.Run(() => provider.HandlePositions(position));
         var deliverWallet = Task.Run(() => provider.HandleWallet(wallet));
-        await Task.WhenAny(deliverPosition, deliverWallet, Task.Delay(PendingProbe));
+        await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, deliverPosition, deliverWallet);
         var admittedDuringRejectedWallet = deliverPosition.IsCompleted || deliverWallet.IsCompleted;
 
         walletCallback.Release();
@@ -1108,7 +1110,7 @@ public sealed class BybitRealtimeProviderTests
         var rejected = Task.Run(() => provider.HandlePositions(position));
         await callback.Entered.WaitAsync(CompletionTimeout);
         var repeat = Task.Run(() => provider.HandlePositions(position));
-        var repeatDeliveredBeforeRejection = await Task.WhenAny(repeat, Task.Delay(PendingProbe)) == repeat;
+        var repeatDeliveredBeforeRejection = await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, repeat) == repeat;
 
         callback.Release();
         await Task.WhenAll(rejected, repeat).WaitAsync(CompletionTimeout);
@@ -1145,7 +1147,7 @@ public sealed class BybitRealtimeProviderTests
         await signal.Entered.WaitAsync(CompletionTimeout);
         var deliverPosition = Task.Run(() => provider.HandlePositions(position));
         var deliverWallet = Task.Run(() => provider.HandleWallet(wallet));
-        await Task.WhenAny(deliverPosition, deliverWallet, Task.Delay(PendingProbe));
+        await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, deliverPosition, deliverWallet);
         var first = Task.Run(provider.StopAsync);
         var second = Task.Run(provider.StopAsync);
 
@@ -1533,7 +1535,7 @@ public sealed class BybitRealtimeProviderTests
 
     private static async Task AssertPendingAsync(Task task)
     {
-        var completed = await Task.WhenAny(task, Task.Delay(PendingProbe));
+        var completed = await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, task);
         completed.Should().NotBeSameAs(task, "the task must wait for the running observer callback");
     }
 

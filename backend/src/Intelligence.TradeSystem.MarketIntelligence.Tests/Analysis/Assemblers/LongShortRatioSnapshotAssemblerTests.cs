@@ -82,10 +82,15 @@ public sealed class LongShortRatioSnapshotAssemblerTests
         result.IsExtremelyShort.Should().BeFalse();
     }
 
+    public static TheoryData<decimal, decimal, bool, bool, bool> RatioBoundaries => new()
+    {
+        { 0.50m, 0.10m, false, false, false },
+        { 0.65m, 0.10m, true, false, false },
+        { 0.35m, 0.10m, false, false, false },
+    };
+
     [Theory]
-    [InlineData(0.50, 0.10, false, false, false)]
-    [InlineData(0.65, 0.10, true, false, false)]
-    [InlineData(0.35, 0.10, false, false, false)]
+    [MemberData(nameof(RatioBoundaries))]
     public void Uses_Strict_Boundaries_For_Dominance_And_Extreme_Flags(
         decimal currentBuyRatio,
         decimal currentSellRatio,

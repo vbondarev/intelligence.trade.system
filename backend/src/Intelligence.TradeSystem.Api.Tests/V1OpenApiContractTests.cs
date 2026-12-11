@@ -447,7 +447,7 @@ public sealed class V1OpenApiContractTests : IClassFixture<ApiWebApplicationFact
             var runtimeValues = Enum.GetValues(enumType)
                 .Cast<object>()
                 .Select(value => JsonSerializer.Serialize(value, V1JsonSerializerOptions.Default))
-                .Select(value => JsonDocument.Parse(value).RootElement.GetString())
+                .Select(value => JsonElement.Parse(value).GetString())
                 .ToArray();
             schema.GetProperty("enum").EnumerateArray().Select(value => value.GetString())
                 .Should().Equal(runtimeValues);

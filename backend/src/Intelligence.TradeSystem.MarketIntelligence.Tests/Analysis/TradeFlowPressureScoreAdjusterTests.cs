@@ -28,10 +28,15 @@ public sealed class TradeFlowPressureScoreAdjusterTests
 
     // --- 1–2. Ограничения по актуальности ---------------------------------------
 
+    public static TheoryData<int, decimal> StalenessCaps => new()
+    {
+        { -7_000, 0.50m },   // age > maxAge, но < maxAge×2 → StaleCap
+        { -25_000, 0.25m },  // age > maxAge×2 → VeryStaleCap
+    };
+
     [Theory]
-    [InlineData(-7_000, 0.50)]   // age > maxAge, но < maxAge×2 → StaleCap
-    [InlineData(-25_000, 0.25)]  // age > maxAge×2 → VeryStaleCap
-    public void Staleness_Caps_Score_Based_On_Age(int windowEndOffsetMs, double expectedCap)
+    [MemberData(nameof(StalenessCaps))]
+    public void Staleness_Caps_Score_Based_On_Age(int windowEndOffsetMs, decimal expectedCap)
     {
         var now = DateTimeOffset.UtcNow;
         var tradeFlow = CreateTradeFlow(
@@ -46,16 +51,21 @@ public sealed class TradeFlowPressureScoreAdjusterTests
             capturedAtUtc: now,
             maxTradeFlowAgeMs: DefaultMaxAgeMs);
 
-        result.Should().BeLessThanOrEqualTo((decimal)expectedCap);
+        result.Should().BeLessThanOrEqualTo(expectedCap);
     }
 
     // --- 3–5. Ограничения по длительности окна ----------------------------------
 
+    public static TheoryData<int, decimal> WindowCaps => new()
+    {
+        { 8, 0.25m },   // < 10 s
+        { 20, 0.35m },  // [10, 30) s
+        { 45, 0.50m },  // [30, 60) s
+    };
+
     [Theory]
-    [InlineData(8, 0.25)]   // < 10 s
-    [InlineData(20, 0.35)]  // [10, 30) s
-    [InlineData(45, 0.50)]  // [30, 60) s
-    public void Window_Caps_Score_Based_On_Duration(int windowSeconds, double expectedCap)
+    [MemberData(nameof(WindowCaps))]
+    public void Window_Caps_Score_Based_On_Duration(int windowSeconds, decimal expectedCap)
     {
         var now = DateTimeOffset.UtcNow;
         var tradeFlow = CreateFreshTradeFlow(now, windowSeconds: windowSeconds, buyVolume: 50m, sellVolume: 50m);
@@ -66,19 +76,24 @@ public sealed class TradeFlowPressureScoreAdjusterTests
             orderBookPressureScore: 0m,
             capturedAtUtc: now);
 
-        result.Should().BeLessThanOrEqualTo((decimal)expectedCap);
+        result.Should().BeLessThanOrEqualTo(expectedCap);
     }
 
     // --- 6–7. Ограничения по объёму ---------------------------------------------
 
+    public static TheoryData<decimal, decimal, decimal> VolumeCaps => new()
+    {
+        { 0.872m, 0.1m, 0.35m },  // total < 1 BTC
+        { 1.5m, 0.8m, 0.50m },    // total 2.3 BTC ∈ [1, 3)
+    };
+
     [Theory]
-    [InlineData(0.872, 0.1, 0.35)]  // total < 1 BTC
-    [InlineData(1.5, 0.8, 0.50)]    // total 2.3 BTC ∈ [1, 3)
-    public void Volume_Caps_Score_Based_On_TotalVolume(double buyVolume, double sellVolume, double expectedCap)
+    [MemberData(nameof(VolumeCaps))]
+    public void Volume_Caps_Score_Based_On_TotalVolume(decimal buyVolume, decimal sellVolume, decimal expectedCap)
     {
         var now = DateTimeOffset.UtcNow;
         var tradeFlow = CreateFreshTradeFlow(now, windowSeconds: 300,
-            buyVolume: (decimal)buyVolume, sellVolume: (decimal)sellVolume);
+            buyVolume: buyVolume, sellVolume: sellVolume);
 
         var result = TradeFlowPressureScoreAdjuster.ApplyCaps(
             rawScore: 1m,
@@ -86,7 +101,7 @@ public sealed class TradeFlowPressureScoreAdjusterTests
             orderBookPressureScore: 0m,
             capturedAtUtc: now);
 
-        result.Should().BeLessThanOrEqualTo((decimal)expectedCap);
+        result.Should().BeLessThanOrEqualTo(expectedCap);
     }
 
     // --- 8. Конфликт: obScore < 0 -----------------------------------------------
@@ -239,16 +254,21 @@ public sealed class TradeFlowPressureScoreAdjusterTests
 
     // --- Unit-тесты ComputeWindowCap ------------------------------------------
 
+    public static TheoryData<double, decimal> WindowCapBoundaries => new()
+    {
+        { 0, 0.25m },
+        { 5, 0.25m },
+        { 9.9, 0.25m },
+        { 10, 0.35m },
+        { 29.9, 0.35m },
+        { 30, 0.50m },
+        { 59.9, 0.50m },
+        { 60, 1.0m },
+        { 300, 1.0m },
+    };
+
     [Theory]
-    [InlineData(0, 0.25)]
-    [InlineData(5, 0.25)]
-    [InlineData(9.9, 0.25)]
-    [InlineData(10, 0.35)]
-    [InlineData(29.9, 0.35)]
-    [InlineData(30, 0.50)]
-    [InlineData(59.9, 0.50)]
-    [InlineData(60, 1.0)]
-    [InlineData(300, 1.0)]
+    [MemberData(nameof(WindowCapBoundaries))]
     public void ComputeWindowCap_Returns_Expected_Cap(double windowSeconds, decimal expectedCap)
     {
         TradeFlowPressureScoreAdjuster.ComputeWindowCap(windowSeconds).Should().Be(expectedCap);
@@ -256,14 +276,19 @@ public sealed class TradeFlowPressureScoreAdjusterTests
 
     // --- Unit-тесты ComputeVolumeCap ------------------------------------------
 
+    public static TheoryData<decimal, decimal> VolumeCapBoundaries => new()
+    {
+        { 0m, 0.35m },
+        { 0.5m, 0.35m },
+        { 0.999m, 0.35m },
+        { 1.0m, 0.50m },
+        { 2.999m, 0.50m },
+        { 3.0m, 1.0m },
+        { 100m, 1.0m },
+    };
+
     [Theory]
-    [InlineData(0, 0.35)]
-    [InlineData(0.5, 0.35)]
-    [InlineData(0.999, 0.35)]
-    [InlineData(1.0, 0.50)]
-    [InlineData(2.999, 0.50)]
-    [InlineData(3.0, 1.0)]
-    [InlineData(100, 1.0)]
+    [MemberData(nameof(VolumeCapBoundaries))]
     public void ComputeVolumeCap_Returns_Expected_Cap(decimal totalVolume, decimal expectedCap)
     {
         TradeFlowPressureScoreAdjuster.ComputeVolumeCap(totalVolume).Should().Be(expectedCap);

@@ -436,7 +436,7 @@ public sealed partial class AuthenticationIntegrationTests
     private static async Task InstallFailureCompletionTriggerAsync(TradeSystemDbContext db, Guid positionId)
     {
         await db.Database.ExecuteSqlRawAsync("CREATE TABLE test_failure_schedule (position_id uuid PRIMARY KEY)");
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"INSERT INTO test_failure_schedule (position_id) VALUES ({positionId})");
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION reject_failed_schedule_completion() RETURNS trigger LANGUAGE plpgsql AS $$

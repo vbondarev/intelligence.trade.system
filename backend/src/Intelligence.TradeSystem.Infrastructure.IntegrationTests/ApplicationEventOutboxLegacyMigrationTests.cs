@@ -76,7 +76,7 @@ public sealed class ApplicationEventOutboxLegacyMigrationTests(PostgreSqlMigrati
 
     private static Task<int> InsertLegacyAsync(TradeSystemDbContext db, PositionChangedEventV1 value,
         string payload, int schemaVersion, int attempts, DateTimeOffset? processed) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+        db.Database.ExecuteSqlAsync($"""
             INSERT INTO outbox_messages
                 (event_id, event_type, schema_version, occurred_at, created_at, payload, attempt_count,
                  next_attempt_at, processed_at)

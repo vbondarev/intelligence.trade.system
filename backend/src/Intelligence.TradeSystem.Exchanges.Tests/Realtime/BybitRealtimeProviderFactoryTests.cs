@@ -16,6 +16,8 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using static Intelligence.TradeSystem.Exchanges.Tests.Realtime.BybitRealtimeTestData;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Exchanges.Tests.Realtime;
 
 public sealed class BybitRealtimeProviderFactoryTests
@@ -126,7 +128,7 @@ public sealed class BybitRealtimeProviderFactoryTests
         var second = Task.Run(() => lease.DisposeAsync().AsTask());
 
         var anyDisposal = Task.WhenAny(first, second);
-        (await Task.WhenAny(anyDisposal, Task.Delay(TimeSpan.FromMilliseconds(200))))
+        (await TestTask.WaitForAnyOrTimeoutAsync(TimeSpan.FromMilliseconds(200), anyDisposal))
             .Should().NotBeSameAs(anyDisposal, "dispose must wait for the running observer callback");
         harness.Socket.IsOpen.Should().BeTrue();
 

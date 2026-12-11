@@ -59,7 +59,7 @@ docker compose version
 
 Дополнительно нужны:
 
-- .NET 10 SDK; точная версия зафиксирована в корневом <code>global.json</code>;
+- .NET 11 SDK; точная версия зафиксирована в корневом <code>global.json</code>;
 - Node.js 24 и npm; версия Node.js зафиксирована в <code>frontend/intelligence-trade-web/.nvmrc</code>;
 - Docker для integration tests на Testcontainers и browser E2E.
 
