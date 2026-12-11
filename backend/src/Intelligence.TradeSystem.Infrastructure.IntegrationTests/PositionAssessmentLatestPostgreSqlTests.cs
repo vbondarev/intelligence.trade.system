@@ -89,7 +89,7 @@ public sealed class PositionAssessmentLatestPostgreSqlTests(
             // Старая модель INSERT не знает о write_order.
             await new PositionEvaluationTransaction(context).ExecuteAsync(account.UserId, position.Id, async token =>
             {
-                await context.Database.ExecuteSqlInterpolatedAsync($"""
+                await context.Database.ExecuteSqlAsync($"""
                     INSERT INTO position_assessments (
                         position_assessment_id, position_id, exchange_account_id, instrument_id,
                         position_observed_at, portfolio_calculated_at, market_captured_at,
@@ -108,7 +108,7 @@ public sealed class PositionAssessmentLatestPostgreSqlTests(
                     .ToArrayAsync(token);
                 foreach (var reason in reasons)
                 {
-                    await context.Database.ExecuteSqlInterpolatedAsync($"""
+                    await context.Database.ExecuteSqlAsync($"""
                         INSERT INTO position_assessment_reasons (position_assessment_id, sequence, reason_code)
                         SELECT {secondId}, sequence, reason_code FROM position_assessment_reasons
                         WHERE position_assessment_id = {first.Id.Value} AND sequence = {reason.Sequence}
@@ -198,7 +198,7 @@ public sealed class PositionAssessmentLatestPostgreSqlTests(
         var assessments = new PositionAssessmentRepository(context);
         await assessments.SaveAsync(account.UserId, first);
         await assessments.SaveAsync(account.UserId, second);
-        await context.Database.ExecuteSqlInterpolatedAsync($"""
+        await context.Database.ExecuteSqlAsync($"""
             UPDATE position_assessments SET write_order = NULL WHERE position_id = {position.Id.Value}
             """);
         var latest = (await assessments.GetLatestForPositionAsync(account.UserId, position.Id))!;

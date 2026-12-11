@@ -69,7 +69,7 @@ internal sealed class ExchangeAccountCredentialStore(
         ArgumentNullException.ThrowIfNull(secret);
 
         var envelope = protector.Protect(userId, exchangeAccountId, secret);
-        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+        var affected = await dbContext.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO exchange_account_credentials (
                 exchange_account_id,
@@ -152,7 +152,7 @@ internal sealed class ExchangeAccountCredentialStore(
     {
         EnsureIdentity(userId, exchangeAccountId);
 
-        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+        var affected = await dbContext.Database.ExecuteSqlAsync(
             $"""
             DELETE FROM exchange_account_credentials AS credential
             USING exchange_accounts AS account
@@ -255,7 +255,7 @@ internal sealed class ExchangeAccountCredentialStore(
     {
         if (expectedNonce is null)
         {
-            return await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            return await dbContext.Database.ExecuteSqlAsync(
                 $"""
                 UPDATE exchange_account_credentials AS credential
                 SET
@@ -275,7 +275,7 @@ internal sealed class ExchangeAccountCredentialStore(
                 cancellationToken);
         }
 
-        return await dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return await dbContext.Database.ExecuteSqlAsync(
             $"""
             UPDATE exchange_account_credentials AS credential
             SET

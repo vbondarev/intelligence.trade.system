@@ -65,7 +65,7 @@ internal sealed class BffBrowser : IDisposable
         using var response = await Client.GetAsync("/bff/auth/session");
         response.StatusCode.Should().Be(expectedStatus);
         var body = await response.Content.ReadAsStringAsync();
-        return body.Length == 0 ? default : JsonDocument.Parse(body).RootElement.Clone();
+        return body.Length == 0 ? default : JsonElement.Parse(body);
     }
 
     public async Task<string> GetAntiforgeryTokenAsync()

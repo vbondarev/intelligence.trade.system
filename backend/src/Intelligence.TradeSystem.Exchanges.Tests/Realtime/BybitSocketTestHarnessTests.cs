@@ -1,6 +1,8 @@
 using FluentAssertions;
 using static Intelligence.TradeSystem.Exchanges.Tests.Realtime.BybitRealtimeTestData;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Exchanges.Tests.Realtime;
 
 public sealed class BybitSocketTestHarnessTests
@@ -27,7 +29,7 @@ public sealed class BybitSocketTestHarnessTests
         await callback.Entered.WaitAsync(CompletionTimeout);
         var second = Task.Run(() => harness.Push(PositionMessage(PositionItem(("size", "0.7")))));
 
-        var completed = await Task.WhenAny(second, Task.Delay(PendingProbe));
+        var completed = await TestTask.WaitForAnyOrTimeoutAsync(PendingProbe, second);
         completed.Should().NotBeSameAs(second, "следующее сообщение ожидает, пока SDK не завершит обработку текущего");
         Volatile.Read(ref delivered).Should().Be(1);
 

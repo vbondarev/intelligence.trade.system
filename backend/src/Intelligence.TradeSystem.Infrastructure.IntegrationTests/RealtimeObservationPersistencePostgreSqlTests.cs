@@ -9,6 +9,8 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Xunit;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Infrastructure.IntegrationTests;
 
 [Collection("PostgreSql-B")]
@@ -259,7 +261,7 @@ public sealed class RealtimeObservationPersistencePostgreSqlTests(PostgreSqlFixt
 
         await using var constraintContext = fixture.CreateContext();
         var exception = await Assert.ThrowsAsync<PostgresException>(() =>
-            constraintContext.Database.ExecuteSqlInterpolatedAsync(
+            constraintContext.Database.ExecuteSqlAsync(
                 $"""
                 UPDATE position_observation_cursors
                 SET last_direct_applied_position_version = 0
@@ -430,7 +432,7 @@ public sealed class RealtimeObservationPersistencePostgreSqlTests(PostgreSqlFixt
                 account.UserId,
                 account.Id,
                 RealtimeObservationTransportStatus.Reconnecting);
-            Assert.NotSame(advance, await Task.WhenAny(advance, Task.Delay(BlockedCommandProbe)));
+            Assert.NotSame(advance, await TestTask.WaitForAnyOrTimeoutAsync(BlockedCommandProbe, advance));
 
             await transaction.CommitAsync();
             Assert.Equal(generation + 1, (await advance).Value.Generation);
@@ -458,7 +460,7 @@ public sealed class RealtimeObservationPersistencePostgreSqlTests(PostgreSqlFixt
 
             var write = new PositionObservationCursorStore(observerContext)
                 .SaveAsync(account.UserId, CreateCursor(key, 1, BaseTime), null, generation);
-            Assert.NotSame(write, await Task.WhenAny(write, Task.Delay(BlockedCommandProbe)));
+            Assert.NotSame(write, await TestTask.WaitForAnyOrTimeoutAsync(BlockedCommandProbe, write));
 
             await transaction.CommitAsync();
             await Assert.ThrowsAsync<ConcurrencyConflictException>(() => write);

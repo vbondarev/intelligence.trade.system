@@ -35,6 +35,8 @@ using OpenIddict.Abstractions;
 using Xunit;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Authentication.IntegrationTests;
 
 public sealed partial class AuthenticationIntegrationTests(
@@ -562,9 +564,7 @@ public sealed partial class AuthenticationIntegrationTests(
                 DateTimeOffset.UtcNow,
                 userId,
                 Guid.NewGuid()));
-        (await Task.WhenAny(
-                deliveredAfterExpiration.Task,
-                Task.Delay(TimeSpan.FromSeconds(1))))
+        (await TestTask.WaitForAnyOrTimeoutAsync(TimeSpan.FromSeconds(1), deliveredAfterExpiration.Task))
             .Should()
             .NotBe(deliveredAfterExpiration.Task);
     }
@@ -676,7 +676,7 @@ public sealed partial class AuthenticationIntegrationTests(
         (await receivedA2.Task.WaitAsync(TimeSpan.FromSeconds(10)))
             .EventId.Should()
             .Be(applicationEvent.EventId);
-        (await Task.WhenAny(receivedB.Task, Task.Delay(500)))
+        (await TestTask.WaitForAnyOrTimeoutAsync(TimeSpan.FromMilliseconds(500), receivedB.Task))
             .Should()
             .NotBe(receivedB.Task);
     }

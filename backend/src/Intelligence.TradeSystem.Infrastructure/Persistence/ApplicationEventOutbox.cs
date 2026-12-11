@@ -61,7 +61,7 @@ public sealed class ApplicationEventOutbox(
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
         var now = await ReadDatabaseNowAsync(dbContext, cancellationToken).ConfigureAwait(false);
-        var messages = await dbContext.OutboxMessages.FromSqlInterpolated($"""
+        var messages = await dbContext.OutboxMessages.FromSql($"""
             SELECT candidate.*
             FROM outbox_messages AS candidate
             WHERE candidate.processed_at IS NULL
@@ -163,7 +163,7 @@ public sealed class ApplicationEventOutbox(
     internal static async Task<OutboxMessageEntity?> LockMessageAsync(
         TradeSystemDbContext db, Guid eventId, CancellationToken cancellationToken)
     {
-        var rows = await db.OutboxMessages.FromSqlInterpolated(
+        var rows = await db.OutboxMessages.FromSql(
             $"SELECT * FROM outbox_messages WHERE event_id = {eventId} FOR UPDATE")
             .AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
         var message = rows.SingleOrDefault();

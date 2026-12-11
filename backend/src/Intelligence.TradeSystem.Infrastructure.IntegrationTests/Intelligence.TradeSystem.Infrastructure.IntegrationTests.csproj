@@ -24,4 +24,8 @@
     <ProjectReference Include="..\Intelligence.TradeSystem.Infrastructure\Intelligence.TradeSystem.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\TestSupport\TestTask.cs" Link="Support\TestTask.cs" />
+  </ItemGroup>
+
 </Project>

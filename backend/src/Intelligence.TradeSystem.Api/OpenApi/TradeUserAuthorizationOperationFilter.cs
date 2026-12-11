@@ -53,7 +53,7 @@ internal sealed class TradeUserAuthorizationOperationFilter : IOperationFilter
         var content = existingResponse?.Content?.ToDictionary(
             item => item.Key,
             item => item.Value)
-            ?? new Dictionary<string, OpenApiMediaType>();
+            ?? new Dictionary<string, IOpenApiMediaType>();
         if (!string.IsNullOrWhiteSpace(existingResponse?.Description))
         {
             description = $"{existingResponse.Description} {description}";
@@ -100,7 +100,7 @@ internal sealed class TradeUserAuthorizationOperationFilter : IOperationFilter
             Content = existingResponse.Content?.ToDictionary(
                 item => item.Key,
                 item => item.Value)
-                ?? new Dictionary<string, OpenApiMediaType>(),
+                ?? new Dictionary<string, IOpenApiMediaType>(),
             Headers = headers,
         };
     }

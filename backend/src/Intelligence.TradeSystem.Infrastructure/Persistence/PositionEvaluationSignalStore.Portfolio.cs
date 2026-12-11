@@ -11,7 +11,7 @@ namespace Intelligence.TradeSystem.Infrastructure.Persistence;
 internal sealed partial class PositionEvaluationSignalStore
 {
     internal Task MarkPortfolioDirtyAsync(Guid owner, Guid accountId, CancellationToken ct) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+        db.Database.ExecuteSqlAsync($"""
             INSERT INTO position_evaluation_portfolio_work (exchange_account_id, dirty_version, handled_version)
             SELECT exchange_account_id, 1, 0 FROM exchange_accounts
             WHERE exchange_account_id = {accountId} AND user_id = {owner} AND exchange_id = 'Bybit'

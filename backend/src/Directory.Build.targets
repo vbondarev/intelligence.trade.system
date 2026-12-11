@@ -3,7 +3,7 @@
   <!-- ─── Build info ─────────────────────────────────────────────────────── -->
   <!--
     Prints a summary line after each project is built:
-      ▶ Intelligence.TradeSystem.Domain → net10.0 [Debug]
+      ▶ Intelligence.TradeSystem.Domain → net11.0 [Debug]
   -->
   <Target Name="PrintBuildInfo" AfterTargets="Build">
     <Message Text="▶ $(MSBuildProjectName) → $(TargetFramework) [$(Configuration)]"
