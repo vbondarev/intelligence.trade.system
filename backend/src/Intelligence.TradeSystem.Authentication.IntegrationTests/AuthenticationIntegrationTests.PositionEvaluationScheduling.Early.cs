@@ -365,7 +365,7 @@ public sealed partial class AuthenticationIntegrationTests
 
             // Воссоздаём блокировку позиции входом сохранения оценки либо reconciliation.
             await using var positionLock = await run.Db.Database.BeginTransactionAsync(ct);
-            await run.Db.Database.ExecuteSqlInterpolatedAsync(
+            await run.Db.Database.ExecuteSqlAsync(
                 $"SELECT position_id FROM positions WHERE position_id = {positionId} FOR UPDATE", ct);
 
             var signal = signalScope.ServiceProvider.GetRequiredService<PositionEvaluationSignalStore>()

@@ -2,8 +2,8 @@
 
   <!-- ─── Targeting ─────────────────────────────────────────────────────── -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>14</LangVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15</LangVersion>
   </PropertyGroup>
 
   <!-- ─── Language features ─────────────────────────────────────────────── -->

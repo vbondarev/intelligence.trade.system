@@ -182,7 +182,7 @@ public sealed class AuthenticationIntegrationFixture : IAsyncLifetime
 
         await using (var businessContext = CreateBusinessContext())
         {
-            await businessContext.Database.ExecuteSqlInterpolatedAsync(
+            await businessContext.Database.ExecuteSqlAsync(
                 $"DELETE FROM exchange_accounts WHERE user_id IN ({UserId}, {SecondUserId})");
         }
     }

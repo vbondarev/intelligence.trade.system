@@ -89,19 +89,23 @@ public sealed class LevelStrengthLabelMapperTests
 
     // ─── Проверка граничных значений ─────────────────────────────────────────
 
-    [Theory]
-    [InlineData(0.70, "Strong")]
-    [InlineData(0.85, "Strong")]
-    [InlineData(1.00, "Strong")]
-    [InlineData(0.40, "Moderate")]
-    [InlineData(0.55, "Moderate")]
-    [InlineData(0.699, "Moderate")]
-    [InlineData(0.00, "Weak")]
-    [InlineData(0.20, "Weak")]
-    [InlineData(0.399, "Weak")]
-    public void Maps_Strength_To_Correct_Label(double strengthDouble, string expectedLabel)
+    public static TheoryData<decimal, string> StrengthLabels => new()
     {
-        var strength = (decimal)strengthDouble;
+        { 0.70m, "Strong" },
+        { 0.85m, "Strong" },
+        { 1.00m, "Strong" },
+        { 0.40m, "Moderate" },
+        { 0.55m, "Moderate" },
+        { 0.699m, "Moderate" },
+        { 0.00m, "Weak" },
+        { 0.20m, "Weak" },
+        { 0.399m, "Weak" },
+    };
+
+    [Theory]
+    [MemberData(nameof(StrengthLabels))]
+    public void Maps_Strength_To_Correct_Label(decimal strength, string expectedLabel)
+    {
         var label = LevelStrengthLabelMapper.Map(strength);
 
         label.ToString().Should().Be(expectedLabel,

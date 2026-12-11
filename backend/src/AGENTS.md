@@ -99,7 +99,7 @@ XML documentation (`summary`, `remarks`, `param`, `returns`, `exception`, `value
 - `Directory.Packages.props` — единственный источник версий NuGet-пакетов;
 - `../../global.json` — зафиксированная версия .NET SDK для локальной сборки и CI.
 
-Текущая базовая платформа: `.NET 10`, C# 14, nullable enabled, central package management.
+Текущая базовая платформа: `.NET 11`, C# 15, nullable enabled, central package management.
 
 Корневой `global.json` является частью воспроизводимой build-конфигурации проекта: не удаляй и не обходи его без отдельного решения. Наличие `.config/dotnet-tools.json` или переход на Microsoft.Testing.Platform не предполагай автоматически — подобную инфраструктуру добавляй только в рамках отдельной задачи.
 

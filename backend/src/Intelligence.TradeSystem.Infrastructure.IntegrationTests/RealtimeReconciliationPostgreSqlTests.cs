@@ -23,6 +23,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
+using Intelligence.TradeSystem.TestSupport;
+
 namespace Intelligence.TradeSystem.Infrastructure.IntegrationTests;
 
 [Collection("PostgreSql-A")]
@@ -163,7 +165,7 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests(PostgreSqlFixt
                 account.UserId,
                 account.Id,
                 RealtimeObservationTransportStatus.Reconnecting);
-            Assert.NotSame(advance, await Task.WhenAny(advance, Task.Delay(BlockedCommandProbe)));
+            Assert.NotSame(advance, await TestTask.WaitForAnyOrTimeoutAsync(BlockedCommandProbe, advance));
 
             await transaction.CommitAsync();
             Assert.Equal(generation + 1, (await advance.WaitAsync(CompletionTimeout)).Value.Generation);
@@ -187,7 +189,7 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests(PostgreSqlFixt
 
             apply = CreateRealtimeService(observerContext, new TestPrivateProvider())
                 .ApplyAsync(account.UserId, generation, OpenObservation(account, T1, 1));
-            Assert.NotSame(apply, await Task.WhenAny(apply, Task.Delay(BlockedCommandProbe)));
+            Assert.NotSame(apply, await TestTask.WaitForAnyOrTimeoutAsync(BlockedCommandProbe, apply));
 
             await transaction.CommitAsync();
         }
@@ -787,7 +789,7 @@ public sealed partial class RealtimeReconciliationPostgreSqlTests(PostgreSqlFixt
 
             apply = CreateWalletService(observerContext)
                 .ApplyAsync(account.UserId, generation, WalletObservation(account, T1));
-            Assert.NotSame(apply, await Task.WhenAny(apply, Task.Delay(BlockedCommandProbe)));
+            Assert.NotSame(apply, await TestTask.WaitForAnyOrTimeoutAsync(BlockedCommandProbe, apply));
 
             await transaction.CommitAsync();
         }

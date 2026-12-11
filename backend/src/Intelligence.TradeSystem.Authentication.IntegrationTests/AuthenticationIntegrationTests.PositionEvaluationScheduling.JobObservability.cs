@@ -509,7 +509,7 @@ public sealed partial class AuthenticationIntegrationTests
                 var recommendation = await context.Recommendations.Where(row => row.PositionId == positionId.Value)
                     .OrderBy(row => row.Id).Select(row => row.Id).FirstAsync(token);
                 var missingSuccessor = Guid.NewGuid();
-                Assert.Equal(1, await context.Database.ExecuteSqlInterpolatedAsync(
+                Assert.Equal(1, await context.Database.ExecuteSqlAsync(
                     $"UPDATE recommendations SET superseded_by_recommendation_id = {missingSuccessor} WHERE recommendation_id = {recommendation}",
                     token));
             }, cancellationToken, classifyCommitFailure);

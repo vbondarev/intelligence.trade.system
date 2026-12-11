@@ -97,7 +97,7 @@ public sealed class TradeSystemDbContextPostgreSqlTests(PostgreSqlMigrationFixtu
             });
             before.PositionAssessments.AddRange(Assessment(previousId, observedAt), Assessment(assessmentId, observedAt.AddMinutes(1)));
             await before.SaveChangesAsync();
-            await before.Database.ExecuteSqlInterpolatedAsync($"""
+            await before.Database.ExecuteSqlAsync($"""
                 INSERT INTO position_assessment_comparisons
                     (assessment_id, position_id, previous_assessment_id, schema_version, result_json)
                 VALUES ({assessmentId.Value}, {positionId.Value}, {previousId.Value}, 1, CAST({json} AS jsonb))

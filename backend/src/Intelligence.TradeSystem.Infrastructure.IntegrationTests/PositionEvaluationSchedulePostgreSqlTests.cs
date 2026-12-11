@@ -32,7 +32,7 @@ public sealed class PositionEvaluationSchedulePostgreSqlTests(PostgreSqlMigratio
             var position = AddPosition(db, account, 1);
             await db.SaveChangesAsync();
             var id = Guid.NewGuid();
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO position_assessments (
                     position_assessment_id, position_id, exchange_account_id, instrument_id,
                     position_observed_at, portfolio_calculated_at, market_captured_at,

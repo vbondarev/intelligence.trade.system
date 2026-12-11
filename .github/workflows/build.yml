@@ -796,6 +796,10 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Verify .NET SDK
+        shell: bash
+        run: test "$(dotnet --version)" = "11.0.100"
+
       - name: Restore
         run: dotnet restore backend/src/Intelligence.TradeSystem.slnx
 
