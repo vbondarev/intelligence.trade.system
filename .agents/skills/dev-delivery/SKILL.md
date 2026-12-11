@@ -1,5 +1,5 @@
 ---
-name: trade-system-delivery
+name: dev-delivery
 description: Выполняет согласованную Issue-задачу от анализа и Approved Implementation Plan до Draft PR и PR sanity check.
 ---
 
@@ -11,7 +11,7 @@ description: Выполняет согласованную Issue-задачу о
 
 `Issue → проверенное основание (durable Approved Plan или разрешённый N/A) → поручение на реализацию → refresh target branch → branch → implementation → self-review → checks → docs → final self-review → commit → push → Draft PR → PR sanity`
 
-После PR sanity определи ближайшее действие по разделу «Передача результата реализации». Независимое ревью, Review fixes, Re-review и Human Merge Gate регулирует [trade-system-pr-review](../trade-system-pr-review/SKILL.md).
+После PR sanity определи ближайшее действие по разделу «Передача результата реализации». Независимое ревью, Review fixes, Re-review и Human Merge Gate регулирует [dev-pr-review](../dev-pr-review/SKILL.md).
 
 ## Plan и Human Gate
 

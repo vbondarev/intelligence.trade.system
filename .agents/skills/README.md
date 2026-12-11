@@ -13,9 +13,9 @@ Project-owned skills не заменяют долговечные правила
 
 | Skill | Ответственность |
 | --- | --- |
-| `trade-system-discovery` | Discovery до согласованного GitHub Issue |
-| `trade-system-delivery` | Plan, Human Gate и Delivery до Draft PR sanity check |
-| `trade-system-pr-review` | External Review текущего Pull Request |
+| `dev-discovery` | Discovery до согласованного GitHub Issue |
+| `dev-delivery` | Plan, Human Gate и Delivery до Draft PR sanity check |
+| `dev-pr-review` | External Review текущего Pull Request |
 
 ### Specialized skills
 

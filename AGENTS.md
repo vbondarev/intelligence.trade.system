@@ -73,9 +73,9 @@
 
 Выбирай project-owned workflow skill по стадии:
 
-- Discovery до согласованного Issue: `.agents/skills/trade-system-discovery/SKILL.md`.
-- Delivery после Issue до PR sanity check: `.agents/skills/trade-system-delivery/SKILL.md`.
-- External Review текущего PR: `.agents/skills/trade-system-pr-review/SKILL.md`.
+- Discovery до согласованного Issue: `.agents/skills/dev-discovery/SKILL.md`.
+- Delivery после Issue до PR sanity check: `.agents/skills/dev-delivery/SKILL.md`.
+- External Review текущего PR: `.agents/skills/dev-pr-review/SKILL.md`.
 
 Утверждение точной редакции Issue, плана или Amendment, разрешение опубликовать её и поручение начать или возобновить реализацию — отдельные решения владельца. Одно сообщение может содержать несколько явных решений. Для начала реализации нужно явное поручение и проверенное основание. Не принимай самостоятельно новое архитектурное решение и не расширяй scope. При конфликте источников или необходимости изменить согласованный `WHAT` остановись и верни вопрос владельцу.
 
@@ -87,7 +87,7 @@
 
 Для отдельной точечной задачи, которую можно однозначно выполнить и проверить по Issue, допустим `Approved Implementation Plan: N/A` при явном разрешении владельца для этого Issue до реализации и установленном отсутствии доверенных Approved Plan и Amendments. В PR сохрани связь с Issue и проверяемое разрешение, укажи `N/A` и `- Нет` в полях плана и поправок. Применимые проверки, независимое ревью и отдельный Human Merge Gate обязательны. При расширении объёма или появлении существенного технического выбора останови работу и согласуй базовый план. Малый FIX в запланированном PR сохраняет действующий permalink.
 
-Self-review автора и External Review — разные этапы. External Re-review выполняется по текущему GitHub state; если проверенное состояние изменилось, выбери объём перепроверки по правилам `trade-system-pr-review` и подтверди актуальную пару HEAD/BASE. Review comments не являются автоматическими командами: проверяй их по текущему коду, Issue, применимому основанию и правилам.
+Self-review автора и External Review — разные этапы. External Re-review выполняется по текущему GitHub state; если проверенное состояние изменилось, выбери объём перепроверки по правилам `dev-pr-review` и подтверди актуальную пару HEAD/BASE. Review comments не являются автоматическими командами: проверяй их по текущему коду, Issue, применимому основанию и правилам.
 
 Не выполняй merge без отдельного явного Human Merge Gate пользователя, независимо от состояния CI и review threads; Human Merge Gate является окончательной границей допуска к merge.
 

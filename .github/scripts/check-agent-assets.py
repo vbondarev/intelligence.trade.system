@@ -12,9 +12,9 @@ from urllib.parse import unquote, urlsplit
 
 
 WORKFLOW_PROJECT_OWNED_SKILLS = {
-    "trade-system-discovery",
-    "trade-system-delivery",
-    "trade-system-pr-review",
+    "dev-discovery",
+    "dev-delivery",
+    "dev-pr-review",
 }
 SPECIALIZED_PROJECT_OWNED_SKILLS = {
     "next-stage",
