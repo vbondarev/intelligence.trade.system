@@ -596,6 +596,17 @@ class SkillCategoriesTests(unittest.TestCase):
     def row(self, skill_name: str) -> str:
         return f"| `{skill_name}` | Процесс |\n"
 
+    def test_dev_flow_requires_both_global_routes(self) -> None:
+        self.assertIn("dev-flow", WORKFLOW_PROJECT_OWNED_SKILLS)
+        route = ".agents/skills/dev-flow/SKILL.md"
+        for filename in ("AGENTS.md", ".github/copilot-instructions.md"):
+            with self.subTest(filename=filename):
+                path = self.root / filename
+                original = path.read_text(encoding="utf-8")
+                self.replace_in(path, route, "")
+                self.assert_error(filename, "обязательная routing-ссылка", route)
+                path.write_text(original, encoding="utf-8")
+
     def test_categories_are_disjoint_and_complete(self) -> None:
         self.assertEqual(
             set(),

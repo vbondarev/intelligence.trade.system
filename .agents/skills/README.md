@@ -9,10 +9,11 @@ Project-owned skills не заменяют долговечные правила
 
 ### Workflow skills
 
-Глобальные стадии agent-first lifecycle `Discovery → Delivery → External Review`. Routing на них обязателен в корневом `AGENTS.md` и `.github/copilot-instructions.md`.
+Глобальные навыки охватывают стадии `Discovery → Delivery → External Review` и координацию между ними. Ссылки на все эти навыки обязательны в корневом `AGENTS.md` и `.github/copilot-instructions.md`.
 
 | Skill | Ответственность |
 | --- | --- |
+| `dev-flow` | Координация одной задачи или упорядоченного списка между решениями владельца |
 | `dev-discovery` | Discovery до согласованного GitHub Issue |
 | `dev-delivery` | Plan, Human Gate и Delivery до Draft PR sanity check |
 | `dev-pr-review` | External Review текущего Pull Request |

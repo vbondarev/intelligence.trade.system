@@ -71,6 +71,8 @@
 
 Соблюдай source-of-truth hierarchy: Issue задаёт `WHAT`, Approved Implementation Plan — `HOW`, `AGENTS.md` — долговечные `RULES`, а implementation prompt — выполнение согласованного решения.
 
+Для выполнения одной задачи или списка по порядку используй `.agents/skills/dev-flow/SKILL.md` в пределах поручения владельца. Для выбора ближайшего действия в режиме чтения используй `.agents/skills/next-stage/SKILL.md`. См. [запуск и передачу работы](docs/development/README.md#запуск-через-dev-flow).
+
 Выбирай project-owned workflow skill по стадии:
 
 - Discovery до согласованного Issue: `.agents/skills/dev-discovery/SKILL.md`.
