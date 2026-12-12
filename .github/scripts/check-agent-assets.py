@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 
 WORKFLOW_PROJECT_OWNED_SKILLS = {
+    "dev-flow",
     "dev-discovery",
     "dev-delivery",
     "dev-pr-review",
@@ -21,7 +22,7 @@ SPECIALIZED_PROJECT_OWNED_SKILLS = {
     "trade-system-web-design-review",
 }
 PROJECT_OWNED_SKILLS = WORKFLOW_PROJECT_OWNED_SKILLS | SPECIALIZED_PROJECT_OWNED_SKILLS
-# Глобальные control files маршрутизируют только стадии lifecycle; specialized skills
+# Глобальные control files маршрутизируют стадии lifecycle и их координатор; specialized skills
 # маршрутизируются локальными instructions своей области.
 REQUIRED_ROUTING_REFERENCES = WORKFLOW_PROJECT_OWNED_SKILLS
 CONTEXT_ROUTING_REFERENCES = {
