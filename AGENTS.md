@@ -75,7 +75,7 @@
 
 Выбирай project-owned workflow skill по стадии:
 
-- Discovery до согласованного Issue: `.agents/skills/dev-discovery/SKILL.md`.
+- Discovery до согласованного Issue: `.agents/skills/dev-discovery/SKILL.md`. Используй [настройки проекта](docs/development/project.md).
 - Delivery после Issue до PR sanity check: `.agents/skills/dev-delivery/SKILL.md`.
 - External Review текущего PR: `.agents/skills/dev-pr-review/SKILL.md`.
 
