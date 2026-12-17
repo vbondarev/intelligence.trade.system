@@ -31,7 +31,16 @@
 
 ### ITS
 
-Сохранить ограничения безопасности и заморозку OpenClaw в AGENTS.md. Сохранить локальные инструкции backend/src/AGENTS.md, frontend/intelligence-trade-web/AGENTS.md и вложенных компонентов в их областях. Связать архитектурные границы из AGENTS.md, описание системы из README.md и решения ROADMAP.md с D/architecture.md. Команды и условия Docker, PostgreSQL и Testcontainers отнести к D/verification.md.
+Сохранить ограничения безопасности и заморозку OpenClaw в AGENTS.md. Сохранить локальные инструкции backend/src/AGENTS.md, frontend/intelligence-trade-web/AGENTS.md в их областях. Связать архитектурные границы из AGENTS.md, описание системы из README.md и решения ROADMAP.md с D/architecture.md. Команды и условия Docker, PostgreSQL и Testcontainers отнести к D/verification.md.
+
+Сохранить на месте инструкции компонентов. Каждая определяет локальные ограничения и проверки для своей части системы. В D/architecture.md связать с ними соответствующие компоненты.
+
+- backend/src/Intelligence.TradeSystem.Api/AGENTS.md
+- backend/src/Intelligence.TradeSystem.Bff/AGENTS.md
+- backend/src/Intelligence.TradeSystem.Exchanges/Bybit/AGENTS.md
+- backend/src/Intelligence.TradeSystem.Identity/AGENTS.md
+- backend/src/Intelligence.TradeSystem.Infrastructure/AGENTS.md
+- backend/src/Intelligence.TradeSystem.MarketIntelligence/AGENTS.md
 
 В D/delivery.md перенести из [настроек](project.md) классификацию (один type, применимые area, дополнительные метки по смыслу), наследование меток PR, назначение и проверку vbondarev, права, правила CI и оформления. Сохранить проверку основания в .github/scripts/check-pr-approved-plan.py на месте и сослаться из правил допуска. Сценарии S/next-stage/references/control-cases.md сопоставить с D/transition-scenarios.md до объединения. Сохранить входы, ожидаемые переходы и остановки каждого случая.
 
@@ -50,13 +59,13 @@
 | Промт №3 — GitHub Issue = WHAT.md | Составить Issue | dev-discovery |
 | Промт №3.1 - Публикация Issue.md | Опубликовать Issue | dev-discovery |
 | Промт №4 — Implementation Plan = HOW.md | Разработать план | dev-delivery |
-| Промт №5.1 — Human Plan Review.md | Проверить план | dev-delivery |
+| Промт №5.1 — Human Plan Review.md | Передать план на независимую проверку и получить вердикт | dev-delivery → dev-pr-review |
 | Промт №5.2 — Корректировка Implementation Plan.md | Исправить план | dev-delivery |
 | Промт №5.3 - Утверждение Implementation Plan.md | Утвердить план | dev-delivery |
 | Промт №5.4 — Publish Approved Implementation Plan.md | Опубликовать план | dev-delivery |
 | Промт №6 — Coding-agent Implementation.md | Реализовать и открыть Draft PR | dev-delivery |
 | Промт №7.1 — STOP Analysis.md | Разобрать препятствие | dev-delivery |
-| Промт №7.2 — Apply Human Decision.md | Применить решение | dev-delivery |
+| Промт №7.2 — Apply Human Decision.md | Подготовить редакцию изменения и условия продолжения по решению | dev-delivery |
 | Промт №7.3 — Human Decision (повторный Human Gate).md | Согласовать изменение | dev-delivery |
 | Промт №7.4 — Publish Approved Plan Amendment.md | Опубликовать поправку | dev-delivery |
 | Промт №7.5 — Resume Implementation.md | Возобновить реализацию | dev-delivery |
