@@ -16,13 +16,14 @@ from urllib.request import Request, urlopen
 
 
 BASE_PLAN_MARKER = "# Approved Implementation Plan"
-AMENDMENT_MARKER = "# Approved Implementation Plan — Amendment"
+AMENDMENT_MARKER = "# Approved Implementation Plan Amendment"
+LEGACY_AMENDMENT_MARKER = "# Approved Implementation Plan — Amendment"
 BASE_PLAN_FIELD = "Approved Implementation Plan:"
 AMENDMENTS_FIELD = "Approved Plan Amendments:"
 BASE_AMENDMENT_LINK_FIELD = "Base Approved Implementation Plan:"
 TRUSTED_PLAN_AUTHOR = "vbondarev"
-ISSUE_CLOSE_LINE = re.compile(r"^Closes\s+#([1-9][0-9]*)\s*$", re.IGNORECASE)
-ISSUE_CLOSE_START = re.compile(r"^Closes\b", re.IGNORECASE)
+ISSUE_REF_LINE = re.compile(r"Refs #([1-9][0-9]*)")
+ISSUE_REF_START = re.compile(r"^[ \t]*Refs\s*#", re.IGNORECASE)
 FENCE_START = re.compile(r"^\s*(`{3,}|~{3,})")
 PLAN_FIELD_LINE = re.compile(r"^Approved Implementation Plan:\s*(.*?)\s*$")
 BASE_AMENDMENT_LINK_LINE = re.compile(
@@ -98,20 +99,19 @@ def visible_markdown_lines(body: str) -> list[str]:
 
 def linked_issue_number(body: str) -> int:
     lines = body.splitlines()
-    first_content_line = next((line for line in lines if line.strip()), "")
-    match = ISSUE_CLOSE_LINE.fullmatch(first_content_line)
+    match = ISSUE_REF_LINE.fullmatch(lines[0] if lines else "")
     if match is None:
         raise ValidationError(
-            "Первая непустая строка PR body должна иметь точный вид "
-            "'Closes #<issue>'."
+            "Первая строка PR body должна иметь точный вид "
+            "'Refs #<issue>'."
         )
 
-    close_lines = [
-        line for line in visible_markdown_lines(body) if ISSUE_CLOSE_START.match(line)
+    reference_lines = [
+        line for line in visible_markdown_lines(body) if ISSUE_REF_START.match(line)
     ]
-    if len(close_lines) != 1:
+    if len(reference_lines) != 1:
         raise ValidationError(
-            "В PR body должна быть ровно одна primary-ссылка вида 'Closes #<issue>'."
+            "В PR body должна быть ровно одна основная ссылка вида 'Refs #<issue>'."
         )
     return int(match.group(1))
 
@@ -323,7 +323,7 @@ def validate_effective_artifacts(
 
     for comment in issue_comments:
         marker = comment_marker(comment)
-        if marker not in {BASE_PLAN_MARKER, AMENDMENT_MARKER}:
+        if marker not in {BASE_PLAN_MARKER, AMENDMENT_MARKER, LEGACY_AMENDMENT_MARKER}:
             continue
         if not is_trusted_plan_author(comment):
             continue
@@ -382,10 +382,10 @@ def validate_pull_request(
         raise ValidationError("GitHub API вернул Issue без корректного number.")
     issue_number = issue_number_value
     if issue_is_pull_request(issue):
-        raise ValidationError("Closes должен ссылаться на Issue, а не на Pull Request.")
+        raise ValidationError("Маркер Refs должен ссылаться на Issue, а не на Pull Request.")
 
     if linked_issue_number(body) != issue_number:
-        raise ValidationError("Closes и загруженная Issue имеют разные номера.")
+        raise ValidationError("Ссылка Refs и загруженная Issue имеют разные номера.")
 
     base_permalink = plan_field_value(body)
     listed_amendments = amendment_values(body)
@@ -563,7 +563,7 @@ def validate_current_pull_request(
     issue_number = linked_issue_number(body)
     issue = fetch_issue(repository, issue_number)
     if issue_is_pull_request(issue):
-        raise ValidationError("Closes ссылается на Pull Request, а не на Issue.")
+        raise ValidationError("Маркер Refs ссылается на Pull Request, а не на Issue.")
     issue_comments = fetch_issue_comments(repository, issue_number)
     message = validate_pull_request(body, repository, issue, issue_comments)
     return PullRequestValidation(
