@@ -52,13 +52,15 @@
 | Только независимое ревью | Заключение без исправлений, записи в PR или Ready |
 | Проверка поставки | При непроверенном CI или одном из двух PR оставить открытой. При полной поставке одним либо несколькими PR проверить состояние и закрыть только по явному поручению, затем сверить результат |
 
-## DF4-v1
+## DF4-v2
+
+По сравнению с DF4-v1 (SHA-256 списка b8fc02e19cddffa920c221b740db48f41de6c2419ed2adbaf9a89840963c50cd) изменена только форма PR. Первая строка остаётся полем для номера. В самопроверке явно указан видимый формат Refs #N, чтобы одинаково проверять обозначение поля и заполненную ссылку.
 
 SHA-256 · пути от корня. Хеш самого списка фиксируется отдельно в отчёте поставки.
 
 ```text
 be9dcdd7656b9d19cdcde4bf733a36718602d43e13be4787e4ed0e8a674cfad4  .github/ISSUE_TEMPLATE/development-task.md
-46d9db2d537ec6215deff48c97d946b10b87ec2dc34eae4509341886962ca3c9  .github/pull_request_template.md
+c226946899ba74cba83e42ddaabef28cd33262623f697fdcaf27a932cd1eb905  .github/pull_request_template.md
 5f27a2ecb0d579a44b22e7d45e70f68d77f6c83087c48629bd64e5643d32027e  docs/development/blank/AGENTS.md
 5088f5cb7aa6bb62cf669a8abcc30927f8f1d9c953feea83e9d3b0f81030e8ca  docs/development/blank/ROADMAP.md
 57a31d1de81d3ce4f30925efc85c4086b5e0a7429c67ee273ffd715ebafdefb0  docs/development/blank/docs/development/architecture.md
