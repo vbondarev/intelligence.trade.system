@@ -50,32 +50,32 @@
 
 Реестр связывает номера действий с будущими разделами D/quick-reference.md и ответственными навыками из таблицы выше. Правила переходов остаются в D/README.md. Для каждого действия сохраняются исходные полномочия, условия остановки и возможность ручного запуска. По запросу «только ревью» выдать вывод и остановиться до правок, снятия Draft и слияния.
 
-Каждая проектная карточка из D/prompts/ разделяется между указанным навыком и ручной командой памятки. Местные условия проверок и поставки переходят в D/verification.md и D/delivery.md. До сверки всех действий карточки сохраняются.
+Ручные команды находятся в [памятке](quick-reference.md#одно-действие). Для автоматического и ручного вызова используй одинаковые местные проверки по ссылкам ниже. Названия источников относятся к истории ITS на 18745a5.
 
 | Исходная карточка | Ручная команда | Навык |
 |---|---|---|
-| Промт №1 — Discovery.md | Исследовать задачу | dev-discovery |
-| Промт №2 — Human Decisions.md | Уточнить решения владельца | dev-discovery |
-| Промт №3 — GitHub Issue = WHAT.md | Составить Issue | dev-discovery |
-| Промт №3.1 - Публикация Issue.md | Опубликовать Issue | dev-discovery |
-| Промт №4 — Implementation Plan = HOW.md | Разработать план | dev-delivery |
-| Промт №5.1 — Human Plan Review.md | Передать план на независимую проверку и получить вердикт | dev-delivery → dev-pr-review |
-| Промт №5.2 — Корректировка Implementation Plan.md | Исправить план | dev-delivery |
-| Промт №5.3 - Утверждение Implementation Plan.md | Утвердить план | dev-delivery |
-| Промт №5.4 — Publish Approved Implementation Plan.md | Опубликовать план | dev-delivery |
-| Промт №6 — Coding-agent Implementation.md | Реализовать и открыть Draft PR | dev-delivery |
-| Промт №7.1 — STOP Analysis.md | Разобрать препятствие | dev-delivery |
-| Промт №7.2 — Apply Human Decision.md | Подготовить редакцию изменения и условия продолжения по решению | dev-delivery |
-| Промт №7.3 — Human Decision (повторный Human Gate).md | Согласовать изменение | dev-delivery |
-| Промт №7.4 — Publish Approved Plan Amendment.md | Опубликовать поправку | dev-delivery |
-| Промт №7.5 — Resume Implementation.md | Возобновить реализацию | dev-delivery |
-| Промт №8 — External Review.md | Провести независимое ревью | dev-pr-review |
-| Промт №9 — Review Fixes.md | Исправить замечания | dev-delivery |
-| Промт №10 — Independent Re-review.md | Перепроверить | dev-pr-review |
-| Промт №11 — Pre-Merge Documentation & Completion.md | Сверить документацию | dev-pr-review |
-| Промт №12 — Проверка готовности к Human Merge Gate.md | Проверить готовность | dev-pr-review |
-| Промт №13 — Human Merge Gate.md | Принять и исполнить решение о слиянии | dev-pr-review |
-| Промт №14 — Post-Merge Verification.md | Подтвердить поставку | dev-pr-review |
+| [Промт №1 — Discovery.md](references/dev-discovery.md#checks-1) | Исследовать задачу | dev-discovery |
+| [Промт №2 — Human Decisions.md](references/dev-discovery.md#checks-2) | Уточнить решения владельца | dev-discovery |
+| [Промт №3 — GitHub Issue = WHAT.md](references/dev-discovery.md#checks-3) | Составить Issue | dev-discovery |
+| [Промт №3.1 - Публикация Issue.md](references/dev-discovery.md#checks-3-1) | Опубликовать Issue | dev-discovery |
+| [Промт №4 — Implementation Plan = HOW.md](references/dev-delivery.md#checks-4) | Разработать план | dev-delivery |
+| [Промт №5.1 — Human Plan Review.md](references/dev-delivery.md#checks-5-1) | Передать план на независимую проверку и получить вердикт | dev-delivery → dev-pr-review |
+| [Промт №5.2 — Корректировка Implementation Plan.md](references/dev-delivery.md#checks-5-2) | Исправить план | dev-delivery |
+| [Промт №5.3 - Утверждение Implementation Plan.md](references/dev-delivery.md#checks-5-3) | Утвердить план | dev-delivery |
+| [Промт №5.4 — Publish Approved Implementation Plan.md](references/dev-delivery.md#checks-5-4) | Опубликовать план | dev-delivery |
+| [Промт №6 — Coding-agent Implementation.md](references/dev-delivery.md#checks-6) | Реализовать и открыть Draft PR | dev-delivery |
+| [Промт №7.1 — STOP Analysis.md](references/dev-delivery.md#checks-7-1) | Разобрать препятствие | dev-delivery |
+| [Промт №7.2 — Apply Human Decision.md](references/dev-delivery.md#checks-7-2) | Подготовить редакцию изменения и условия продолжения по решению | dev-delivery |
+| [Промт №7.3 — Human Decision (повторный Human Gate).md](references/dev-delivery.md#checks-7-3) | Согласовать изменение | dev-delivery |
+| [Промт №7.4 — Publish Approved Plan Amendment.md](references/dev-delivery.md#checks-7-4) | Опубликовать поправку | dev-delivery |
+| [Промт №7.5 — Resume Implementation.md](references/dev-delivery.md#checks-7-5) | Возобновить реализацию | dev-delivery |
+| [Промт №8 — External Review.md](references/dev-pr-review.md#checks-8) | Провести независимое ревью | dev-pr-review |
+| [Промт №9 — Review Fixes.md](references/dev-delivery.md#checks-9) | Исправить замечания | dev-delivery |
+| [Промт №10 — Independent Re-review.md](references/dev-pr-review.md#checks-10) | Перепроверить | dev-pr-review |
+| [Промт №11 — Pre-Merge Documentation & Completion.md](references/dev-delivery.md#checks-11) | Сверить документацию | dev-pr-review |
+| [Промт №12 — Проверка готовности к Human Merge Gate.md](references/dev-pr-review.md#checks-12) | Проверить готовность | dev-pr-review |
+| [Промт №13 — Human Merge Gate.md](references/dev-pr-review.md#checks-13) | Принять и исполнить решение о слиянии | dev-pr-review |
+| [Промт №14 — Post-Merge Verification.md](references/dev-pr-review.md#checks-14) | Подтвердить поставку | dev-pr-review |
 
 ## Как разобрать неполное описание
 
