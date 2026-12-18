@@ -100,7 +100,7 @@ def make_body(
 ) -> str:
     listed = ["Нет"] if amendment_permalinks is None else amendment_permalinks
     return (
-        f"Closes #{ISSUE_NUMBER}\n\n"
+        f"Refs #{ISSUE_NUMBER}\n\n"
         f"Approved Implementation Plan: {base_permalink}\n\n"
         "Approved Plan Amendments:\n"
         + "\n".join(f"- {value}" for value in listed)
@@ -126,7 +126,7 @@ class PullRequestPlanValidatorTests(TestCase):
     def test_real_pr_template_is_compatible_with_amendment_parser(self) -> None:
         template_path = Path(__file__).resolve().parents[1] / "pull_request_template.md"
         body = template_path.read_text(encoding="utf-8")
-        body = body.replace("Closes #", f"Closes #{ISSUE_NUMBER}", 1)
+        body = body.replace("Refs #", f"Refs #{ISSUE_NUMBER}", 1)
         body = body.replace(
             "Approved Implementation Plan: <permalink или N/A>",
             f"Approved Implementation Plan: {BASE_PERMALINK}",
@@ -244,50 +244,73 @@ class PullRequestPlanValidatorTests(TestCase):
             ],
         )
 
-    def test_leading_blank_lines_before_closes_succeed(self) -> None:
-        result = validate_pull_request(
-            "\n\n" + make_body(),
-            REPOSITORY,
-            make_issue(),
-            [make_base_plan()],
-        )
+    def test_issue_state_does_not_affect_validation(self) -> None:
+        for state in ("open", "closed"):
+            with self.subTest(state=state):
+                issue = {**make_issue(), "state": state}
+                result = validate_pull_request(
+                    make_body(), REPOSITORY, issue, [make_base_plan()]
+                )
+                self.assertIn("0 amendment(s)", result)
 
+    def test_exact_first_line_is_required(self) -> None:
+        for first in (
+            "", "Refs #0", "Refs #-1", "Refs #01", "Refs #abc",
+            f"refs #{ISSUE_NUMBER}", f"Refs  #{ISSUE_NUMBER}",
+            f"Refs #{ISSUE_NUMBER} #164",
+        ):
+            with self.subTest(first=first):
+                self.assert_invalid(
+                    make_body().replace(f"Refs #{ISSUE_NUMBER}", first, 1),
+                    [make_base_plan()],
+                )
+        self.assert_invalid("\n" + make_body(), [make_base_plan()])
+        self.assert_invalid("", [make_base_plan()])
+
+    def test_reference_in_prose_does_not_replace_the_primary_issue(self) -> None:
+        result = validate_pull_request(
+            make_body() + "## Реализация\nСм. также #164 и #165.\n",
+            REPOSITORY, make_issue(), [make_base_plan()],
+        )
         self.assertIn("0 amendment(s)", result)
 
-    def test_closes_inside_html_comment_fails(self) -> None:
+    def test_second_visible_marker_is_rejected(self) -> None:
+        self.assert_invalid(make_body() + "## Реализация\n  Refs #164\n", [make_base_plan()])
+
+    def test_refs_inside_html_comment_fails(self) -> None:
         body = make_body().replace(
-            f"Closes #{ISSUE_NUMBER}",
-            f"<!--\nCloses #{ISSUE_NUMBER}\n-->",
+            f"Refs #{ISSUE_NUMBER}",
+            f"<!--\nRefs #{ISSUE_NUMBER}\n-->",
             1,
         )
 
         self.assert_invalid(body, [make_base_plan()])
 
-    def test_closes_inside_fenced_code_fails(self) -> None:
+    def test_refs_inside_fenced_code_fails(self) -> None:
         body = make_body().replace(
-            f"Closes #{ISSUE_NUMBER}",
-            f"```text\nCloses #{ISSUE_NUMBER}\n```",
+            f"Refs #{ISSUE_NUMBER}",
+            f"```text\nRefs #{ISSUE_NUMBER}\n```",
             1,
         )
 
         self.assert_invalid(body, [make_base_plan()])
 
-    def test_indented_closes_fails(self) -> None:
+    def test_indented_refs_fails(self) -> None:
         body = make_body().replace(
-            f"Closes #{ISSUE_NUMBER}",
-            f"    Closes #{ISSUE_NUMBER}",
+            f"Refs #{ISSUE_NUMBER}",
+            f"    Refs #{ISSUE_NUMBER}",
             1,
         )
 
         self.assert_invalid(body, [make_base_plan()])
 
-    def test_hidden_additional_closes_do_not_count(self) -> None:
+    def test_hidden_additional_refs_do_not_count(self) -> None:
         body = make_body().replace(
-            f"Closes #{ISSUE_NUMBER}\n\n",
+            f"Refs #{ISSUE_NUMBER}\n\n",
             (
-                f"Closes #{ISSUE_NUMBER}\n\n"
-                "<!--\nCloses #164\n-->\n\n"
-                "```text\nCloses #163\n```\n\n"
+                f"Refs #{ISSUE_NUMBER}\n\n"
+                "<!--\nRefs #164\n-->\n\n"
+                "```text\nRefs #163\n```\n\n"
             ),
             1,
         )
@@ -301,28 +324,28 @@ class PullRequestPlanValidatorTests(TestCase):
 
         self.assertIn("0 amendment(s)", result)
 
-    def test_content_before_primary_closes_fails(self) -> None:
+    def test_content_before_primary_refs_fails(self) -> None:
         self.assert_invalid(
             "## Связанная задача\n\n" + make_body(),
             [make_base_plan()],
         )
 
-    def test_missing_closes_fails(self) -> None:
+    def test_missing_refs_fails(self) -> None:
         self.assert_invalid(
-            make_body().replace(f"Closes #{ISSUE_NUMBER}\n", ""),
+            make_body().replace(f"Refs #{ISSUE_NUMBER}\n", ""),
             [make_base_plan()],
         )
 
-    def test_multiple_primary_closes_fail(self) -> None:
+    def test_multiple_primary_refs_fail(self) -> None:
         self.assert_invalid(
             make_body().replace(
-                f"Closes #{ISSUE_NUMBER}",
-                f"Closes #{ISSUE_NUMBER}\nCloses #164",
+                f"Refs #{ISSUE_NUMBER}",
+                f"Refs #{ISSUE_NUMBER}\nRefs #164",
             ),
             [make_base_plan()],
         )
 
-    def test_closes_to_pull_request_fails(self) -> None:
+    def test_refs_to_pull_request_fails(self) -> None:
         self.assert_invalid(make_body(), [make_base_plan()], make_issue(is_pull_request=True))
 
     def test_hidden_plan_field_fails(self) -> None:
