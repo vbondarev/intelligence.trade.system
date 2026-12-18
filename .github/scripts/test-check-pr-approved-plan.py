@@ -786,6 +786,56 @@ class PullRequestPlanValidatorTests(TestCase):
         )
         self.assertIn("2 amendment(s)", result)
 
+    def test_published_amendment_marker_matches_delivery_instructions(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        marker = "# Approved Implementation Plan Amendment"
+        self.assertEqual(AMENDMENT_MARKER, marker)
+        skill = root / ".agents/skills/dev-delivery/SKILL.md"
+        self.assertIn(f"`{marker}`", skill.read_text(encoding="utf-8"))
+
+    def test_mixed_amendment_history_requires_the_complete_ordered_list(self) -> None:
+        ids = [BASE_COMMENT_ID + offset for offset in (1, 2, 3)]
+        links = [issue_permalink(value) for value in ids]
+        comments = [make_base_plan()]
+        for index, marker in enumerate((
+            "# Approved Implementation Plan — Amendment",
+            "# Approved Implementation Plan Amendment",
+            "# Approved Implementation Plan — Amendment",
+        )):
+            comments.append(make_comment(
+                ids[index], f"{marker}\n\nBase Approved Implementation Plan: {BASE_PERMALINK}"
+            ))
+        result = validate_pull_request(
+            make_body(amendment_permalinks=links), REPOSITORY, make_issue(), comments
+        )
+        self.assertIn("3 amendment(s)", result)
+        for listed in (links[::2], links[1:], links[::-1], links + links[:1]):
+            with self.subTest(listed=listed):
+                self.assert_invalid(make_body(amendment_permalinks=listed), comments)
+
+    def test_both_amendment_markers_enforce_trust_and_immutability(self) -> None:
+        identifier = BASE_COMMENT_ID + 1
+        body = make_body(amendment_permalinks=[issue_permalink(identifier)])
+        for marker in (
+            "# Approved Implementation Plan Amendment",
+            "# Approved Implementation Plan — Amendment",
+        ):
+            with self.subTest(marker=marker):
+                text = f"{marker}\n\nBase Approved Implementation Plan: {BASE_PERMALINK}"
+                amendment = make_comment(identifier, text)
+                comments = [make_base_plan(), amendment]
+                result = validate_pull_request(body, REPOSITORY, make_issue(), comments)
+                self.assertIn("1 amendment(s)", result)
+                self.assert_invalid(make_body(), comments)
+                self.assert_invalid(make_body(base_permalink="N/A"), [amendment])
+                for invalid in (
+                    make_comment(identifier, text, author="other"),
+                    make_comment(identifier, text, association="MEMBER"),
+                    make_comment(identifier, text, updated_at="2026-09-28T02:26:21Z"),
+                    make_comment(identifier, text.replace(BASE_PERMALINK, issue_permalink(42))),
+                ):
+                    self.assert_invalid(body, [make_base_plan(), invalid])
+
     def test_realistic_multiline_amendment_format_succeeds(self) -> None:
         amendment_id = BASE_COMMENT_ID + 1
         amendment = make_amendment(amendment_id)

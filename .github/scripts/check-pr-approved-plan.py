@@ -16,7 +16,8 @@ from urllib.request import Request, urlopen
 
 
 BASE_PLAN_MARKER = "# Approved Implementation Plan"
-AMENDMENT_MARKER = "# Approved Implementation Plan — Amendment"
+AMENDMENT_MARKER = "# Approved Implementation Plan Amendment"
+LEGACY_AMENDMENT_MARKER = "# Approved Implementation Plan — Amendment"
 BASE_PLAN_FIELD = "Approved Implementation Plan:"
 AMENDMENTS_FIELD = "Approved Plan Amendments:"
 BASE_AMENDMENT_LINK_FIELD = "Base Approved Implementation Plan:"
@@ -322,7 +323,7 @@ def validate_effective_artifacts(
 
     for comment in issue_comments:
         marker = comment_marker(comment)
-        if marker not in {BASE_PLAN_MARKER, AMENDMENT_MARKER}:
+        if marker not in {BASE_PLAN_MARKER, AMENDMENT_MARKER, LEGACY_AMENDMENT_MARKER}:
             continue
         if not is_trusted_plan_author(comment):
             continue
